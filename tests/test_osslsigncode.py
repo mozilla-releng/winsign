@@ -1,12 +1,29 @@
 """Test osslsigncode integration."""
 
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
-from common import DATA_DIR, TEST_MSI_FILES, TEST_PE_FILES, use_fixed_signing_time
+from common import (
+    DATA_DIR,
+    TEST_MSI_FILES,
+    TEST_PE_FILES,
+    use_dummy_signature,
+    use_fixed_signing_time,
+)
+from pyasn1.codec.der.decoder import decode as der_decode
+from pyasn1_modules.rfc2315 import ContentInfo
+from pyasn1_modules.rfc3161 import TSTInfo
+from pyasn1_modules.rfc3852 import SignedData as CMSSignedData
 
-from winsign.asn1 import get_signatures_from_certificates, id_timestampSignature
+import winsign.osslsigncode
+from winsign.asn1 import (
+    DIGEST_OID_BY_NAME,
+    get_signatures_from_certificates,
+    id_timestampSignature,
+)
 from winsign.crypto import load_pem_certs, load_private_key, sign_signer_digest
 from winsign.osslsigncode import is_signed
 from winsign.pefile import get_certificates, is_pefile
@@ -57,7 +74,7 @@ def osslsigncode_verify(filename, substr=b""):
 
 
 @pytest.mark.parametrize("test_file", TEST_PE_FILES + TEST_MSI_FILES)
-@pytest.mark.parametrize("digest_algo", ["sha1", "sha256"])
+@pytest.mark.parametrize("digest_algo", ["sha1", "sha256", "sha384", "sha512"])
 @pytest.mark.asyncio
 async def test_sign_file(test_file, digest_algo, tmp_path, signing_keys):
     """Check that we can sign with the osslsign wrapper."""
@@ -252,6 +269,60 @@ async def test_sign_optional_params(
                 assert verify_pefile(f)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("digest_algo", ["sha384", "sha512"])
+@use_fixed_signing_time
+async def test_sign_rfc3161_timestamp(digest_algo, tmp_path, signing_keys, httpserver):
+    """Verify that RFC 3161 timestamps match the signature.
+
+    The dummy signatures and timestamp server responses are recorded with
+    tests/data/record-timestamps.py.
+    """
+    signed_exe = tmp_path / "signed.exe"
+
+    priv_key = load_private_key(signing_keys[0].read_bytes())
+    certs = load_pem_certs(signing_keys[1].read_bytes())
+
+    async def signer(digest, digest_algo):
+        return sign_signer_digest(priv_key, digest_algo, digest)
+
+    httpserver.serve_content(
+        (DATA_DIR / f"unsigned-{digest_algo}-ts-rfc3161.dat").read_bytes()
+    )
+    dummy_sig = (DATA_DIR / f"unsigned-{digest_algo}-dummy-sig.der").read_bytes()
+    with use_dummy_signature(dummy_sig):
+        assert await sign_file(
+            DATA_DIR / "unsigned.exe",
+            signed_exe,
+            digest_algo,
+            certs,
+            signer,
+            signing_keys[1],
+            timestamp_style="rfc3161",
+            timestamp_url=httpserver.url,
+        )
+
+    with signed_exe.open("rb") as f:
+        status = verify_pefile(f)
+        assert status, status.results
+        f.seek(0)
+        sigs = get_signatures_from_certificates(get_certificates(f))
+    attrs = sigs[0]["signerInfos"][0]["unauthenticatedAttributes"]
+    assert [a["type"] for a in attrs] == [id_timestampSignature]
+
+    tst_info = _get_tst_info(attrs[0]["values"][0])
+    assert (
+        tst_info["messageImprint"]["hashAlgorithm"]["algorithm"]
+        == (DIGEST_OID_BY_NAME[digest_algo])
+    )
+
+
+def _get_tst_info(timestamp_token):
+    content_info = der_decode(timestamp_token, ContentInfo())[0]
+    signed_data = der_decode(content_info["content"], CMSSignedData())[0]
+    return der_decode(signed_data["encapContentInfo"]["eContent"], TSTInfo())[0]
+
+
 @pytest.mark.parametrize(
     "test_file, file_is_signed",
     (
@@ -267,3 +338,136 @@ def test_is_signed(test_file, file_is_signed, caplog):
 
     if not file_is_signed:
         assert "osslsigncode failed" not in caplog.text
+
+
+FAKE_OSSLSIGNCODE = """\
+#!/bin/sh
+echo "$*" >> "$FAKE_OSSLSIGNCODE_LOG"
+if [ "$1" != attach-signature ]; then
+    exec {real} "$@"
+fi
+case " $* " in
+    *" -CAfile "*)
+        if [ -n "$FAKE_OSSLSIGNCODE_REJECT_CAFILE" ]; then
+            echo "Unknown option: -CAfile" >&2
+            exit 1
+        fi
+        ;;
+esac
+if [ -n "$FAKE_OSSLSIGNCODE_FAIL_ATTACH" ]; then
+    echo "Failed" >&2
+    exit 1
+fi
+# Pretend to attach the signature
+prev=
+for arg; do
+    if [ "$prev" = -out ]; then
+        touch "$arg"
+    fi
+    prev=$arg
+done
+"""
+
+
+@pytest.fixture
+def fake_osslsigncode(tmp_path, monkeypatch):
+    """Put a wrapper around osslsigncode first in PATH.
+
+    The wrapper logs its arguments. It runs the real osslsigncode for
+    everything except attach-signature, which it only pretends to do, so that
+    the tests don't depend on which version of osslsigncode is installed. It
+    can be told via environment variables to reject -CAfile in
+    attach-signature (like osslsigncode 2.14+), or to fail attach-signature
+    altogether.
+
+    Returns a function returning the logged attach-signature invocations.
+    """
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    fake = bindir / "osslsigncode"
+    fake.write_text(FAKE_OSSLSIGNCODE.format(real=shutil.which("osslsigncode")))
+    fake.chmod(0o755)
+    logfile = tmp_path / "osslsigncode.log"
+    logfile.touch()
+
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_OSSLSIGNCODE_LOG", str(logfile))
+    monkeypatch.setattr(winsign.osslsigncode, "_attach_accepts_ca_args", None)
+
+    def attach_calls():
+        return [
+            line.split()
+            for line in logfile.read_text().splitlines()
+            if line.startswith("attach-signature")
+        ]
+
+    return attach_calls
+
+
+async def _sign_unsigned_exe(tmp_path, signing_keys, name="signed.exe"):
+    signed_exe = tmp_path / name
+    priv_key = load_private_key(signing_keys[0].read_bytes())
+    certs = load_pem_certs(signing_keys[1].read_bytes())
+
+    async def signer(digest, digest_algo):
+        return sign_signer_digest(priv_key, digest_algo, digest)
+
+    result = await sign_file(
+        DATA_DIR / "unsigned.exe",
+        signed_exe,
+        "sha256",
+        certs,
+        signer,
+        signing_keys[1],
+        "/etc/ssl/certs/ca-certificates.crt",
+    )
+    return result, signed_exe
+
+
+@pytest.mark.asyncio
+async def test_attach_signature_with_ca_args(tmp_path, signing_keys, fake_osslsigncode):
+    """attach-signature gets -CAfile/-untrusted when osslsigncode accepts them."""
+    for name in ("signed1.exe", "signed2.exe"):
+        result, _ = await _sign_unsigned_exe(tmp_path, signing_keys, name)
+        assert result
+
+    calls = fake_osslsigncode()
+    assert len(calls) == 2
+    assert all("-CAfile" in c and "-untrusted" in c for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_attach_signature_without_ca_args(
+    tmp_path, signing_keys, fake_osslsigncode, monkeypatch
+):
+    """attach-signature is retried without -CAfile/-untrusted if they're rejected.
+
+    And subsequent calls don't pass them at all.
+    """
+    monkeypatch.setenv("FAKE_OSSLSIGNCODE_REJECT_CAFILE", "1")
+
+    result, _ = await _sign_unsigned_exe(tmp_path, signing_keys, "s1.exe")
+    assert result
+    calls = fake_osslsigncode()
+    assert len(calls) == 2
+    assert "-CAfile" in calls[0]
+    assert "-CAfile" not in calls[1] and "-untrusted" not in calls[1]
+
+    result, _ = await _sign_unsigned_exe(tmp_path, signing_keys, "s2.exe")
+    assert result
+    calls = fake_osslsigncode()
+    assert len(calls) == 3
+    assert "-CAfile" not in calls[2] and "-untrusted" not in calls[2]
+
+
+@pytest.mark.asyncio
+async def test_attach_signature_other_failure(
+    tmp_path, signing_keys, fake_osslsigncode, monkeypatch, caplog
+):
+    """Other attach-signature failures aren't retried, and are logged."""
+    monkeypatch.setenv("FAKE_OSSLSIGNCODE_FAIL_ATTACH", "1")
+
+    result, _ = await _sign_unsigned_exe(tmp_path, signing_keys)
+    assert not result
+    assert len(fake_osslsigncode()) == 1
+    assert "osslsigncode failed when running attach-signature" in caplog.text

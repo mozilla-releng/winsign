@@ -254,6 +254,8 @@ def add_signature(infile, outfile, signature):
             "Can't add a signature into this file (not enough RVA sections)"
         )
 
+    # Certificate table entries must be 8-byte aligned
+    signature += b"\x00" * ((8 - len(signature) % 8) % 8)
     cert = certificate.build(
         {
             "size": len(signature) + 8,

@@ -3,11 +3,13 @@
 
 import asyncio
 import logging
+import shutil
 import sys
 import tempfile
 from argparse import ArgumentParser
 from pathlib import Path
 
+from winsign.asn1 import SUPPORTED_DIGEST_ALGOS
 from winsign.crypto import load_pem_certs, load_private_key
 from winsign.sign import key_signer, sign_file
 
@@ -41,13 +43,23 @@ def build_parser():
     parser.add_argument(
         "--key", dest="priv_key", help="private key used to sign", required=True
     )
+    parser.add_argument(
+        "--cafile",
+        help="CA certificates used by osslsigncode < 2.14 to verify the signature "
+        "when attaching it. defaults to the --certs file",
+    )
+    parser.add_argument(
+        "--timestamp-cafile",
+        help="CA certificates used by osslsigncode < 2.14 to verify the timestamp "
+        "when attaching it",
+    )
     parser.add_argument("-n", dest="comment", help="comment to include in signature")
     parser.add_argument("-i", dest="url", help="url to include in signature")
     parser.add_argument(
         "-d",
         dest="digest_algo",
-        help="digest to use for signing. must be one of sha1 or sha256",
-        choices=["sha1", "sha256"],
+        help="digest to use for signing",
+        choices=SUPPORTED_DIGEST_ALGOS,
         required=True,
     )
     parser.add_argument("-t", dest="timestamp", choices=["old", "rfc3161"])
@@ -97,10 +109,9 @@ async def async_main(argv=None):
         else:
             args.infile = Path(args.infile)
 
-        if args.outfile == "-":
-            outfile = d / "signed"
-        else:
-            outfile = Path(args.outfile)
+        # osslsigncode refuses to overwrite existing files, so sign into the
+        # temporary directory and copy the result to its destination after
+        outfile = d / ("signed" + args.infile.suffix)
 
         r = await sign_file(
             args.infile,
@@ -108,6 +119,8 @@ async def async_main(argv=None):
             args.digest_algo,
             certs,
             signer,
+            cafile=args.cafile or args.certs,
+            timestampfile=args.timestamp_cafile,
             url=args.url,
             comment=args.comment,
             timestamp_style=args.timestamp,
@@ -121,6 +134,8 @@ async def async_main(argv=None):
         if args.outfile == "-":
             with outfile.open("rb") as f:
                 _copy_stream(f, sys.stdout.buffer)
+        else:
+            shutil.copyfile(outfile, args.outfile)
 
         return 0
 

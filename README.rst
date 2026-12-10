@@ -33,21 +33,29 @@ CLI Usage
 =========
 ::
 
-   usage: winsign [-h] --certs CERTS --key PRIV_KEY [-n COMMENT] [-i URL] -d
-                  {sha1,sha256} [-t {old,rfc3161}] [-v] [-q]
+   usage: winsign [-h] --certs CERTS --key PRIV_KEY [--cafile CAFILE]
+                  [--timestamp-cafile TIMESTAMP_CAFILE] [-n COMMENT] [-i URL]
+                  -d {sha1,sha256,sha384,sha512} [-t {old,rfc3161}] [-v] [-q]
                   infile [outfile]
 
    positional arguments:
-     infile            unsigned file to sign
-     outfile           where to write output to. defaults to infile
+     infile                unsigned file to sign
+     outfile               where to write output to. defaults to infile
 
-   optional arguments:
-     -h, --help        show this help message and exit
-     --certs CERTS     certificates to include in the signature
-     --key PRIV_KEY    private key used to sign
-     -n COMMENT        comment to include in signature
-     -i URL            url to include in signature
-     -d {sha1,sha256}  digest to use for signing. must be one of sha1 or sha256
+   options:
+     -h, --help            show this help message and exit
+     --certs CERTS         certificates to include in the signature
+     --key PRIV_KEY        private key used to sign
+     --cafile CAFILE       CA certificates used by osslsigncode < 2.14 to verify
+                           the signature when attaching it. defaults to the
+                           --certs file
+     --timestamp-cafile TIMESTAMP_CAFILE
+                           CA certificates used by osslsigncode < 2.14 to verify
+                           the timestamp when attaching it
+     -n COMMENT            comment to include in signature
+     -i URL                url to include in signature
+     -d {sha1,sha256,sha384,sha512}
+                           digest to use for signing
      -t {old,rfc3161}
      -v, --verbose
      -q, --quiet

@@ -4,10 +4,8 @@ import hashlib
 from binascii import hexlify
 
 import cryptography.exceptions
-import rsa
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
-from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, utils
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
@@ -19,12 +17,12 @@ from winsign.asn1 import (
     SpcIndirectDataContent,
     calc_signerinfo_digest,
     calc_spc_digest,
+    digest_name_from_oid,
     id_counterSignature,
     id_messageDigest,
-    id_sha1,
-    id_sha256,
     id_timestampSignature,
 )
+from winsign.crypto import CRYPTO_DIGEST_BY_NAME
 from winsign.pefile import calc_authenticode_digest, calc_checksum, pefile
 
 
@@ -57,42 +55,22 @@ class VerifyStatus:
             self.result = False
 
 
-def strip_pkcs1_padding(b):
-    """Removes PKCS1 padding from a byte string.
-
-    e.g. 00 01 FF FF FF FF 00 12 34 -> 12 34
-
-    """
-    # Remove leading 00 01 FF .. .. FF 00 from a byte string
-    if not b.startswith(b"\x00\x01\xff"):
-        raise ValueError("wrong padding")
-
-    for i in range(2, len(b)):
-        if b[i] == 0:
-            break
-        if b[i] != 0xFF:
-            raise ValueError("wrong padding")
-
-    return b[i + 1 :]
-
-
 def verify_signer_info(signer_info, x509_certs_by_serial):
     """Verifies a SignerInfo object from a signature."""
     # Convert into the type of SignerInfo (RFC2315) we support
     signer_info = der_decode(der_encode(signer_info), SignerInfo())[0]
 
     # RFC 2315 (PKCSv7)
-    cert_serial = signer_info["issuerAndSerialNumber"]["serialNumber"]
-    issuer = asn1_name_to_cryptography_name(
-        signer_info["issuerAndSerialNumber"]["issuer"][""]
-    )
-    x509_cert = x509_certs_by_serial[issuer, cert_serial]
+    issuer_and_serial = signer_info["issuerAndSerialNumber"]
+    x509_cert = x509_certs_by_serial[
+        der_encode(issuer_and_serial["issuer"]), int(issuer_and_serial["serialNumber"])
+    ]
     pkey = x509_cert.public_key()
 
     signature = signer_info["encryptedDigest"].asOctets()
     digest_oid = signer_info["digestAlgorithm"]["algorithm"]
-    crypto_digest = CRYPTO_DIGEST_BY_OID[digest_oid]
-    digest_algo = DIGEST_NAME_BY_OID[digest_oid]
+    digest_algo = digest_name_from_oid(digest_oid)
+    crypto_digest = CRYPTO_DIGEST_BY_NAME[digest_algo]
     message = calc_signerinfo_digest(signer_info, digest_algo)
 
     try:
@@ -103,17 +81,15 @@ def verify_signer_info(signer_info, x509_certs_by_serial):
         return True, f"{x509_cert.subject}: OK"
     except cryptography.exceptions.InvalidSignature:
         # Failed to verify as a regular signature
-        # Try verifying as a bare encrypted digest with PKCS1 padding
-        rsa_numbers = pkey.public_numbers()
-        rsa_pub_key = rsa.PublicKey(rsa_numbers.n, rsa_numbers.e)
-        rsa_keylength = rsa.common.byte_size(rsa_pub_key.n)
-        rsa_encrypted = rsa.transform.bytes2int(signature)
-        rsa_decrypted = rsa.core.decrypt_int(
-            rsa_encrypted, rsa_pub_key.e, rsa_pub_key.n
-        )
-        rsa_clearsig = rsa.transform.int2bytes(rsa_decrypted, rsa_keylength)
-        rsa_clearsig = strip_pkcs1_padding(rsa_clearsig)
-        if rsa_clearsig == message:
+        # Try verifying as a bare encrypted digest with PKCS1 padding, i.e.
+        # without a DigestInfo structure around the digest
+        try:
+            recovered = pkey.recover_data_from_signature(
+                signature, padding.PKCS1v15(), None
+            )
+        except cryptography.exceptions.InvalidSignature:
+            recovered = None
+        if recovered == message:
             return True, f"{x509_cert.subject}: OK"
 
         return False, f"{x509_cert.subject}: BAD"
@@ -129,14 +105,12 @@ def verify_pefile_checksum(f, pe):
         return False, f"Checksums differ: {cur_checksum} != {new_checksum}"
 
 
-def asn1_name_to_cryptography_name(asn1_name):
-    """Convert an ASN1 name to a x509 name."""
-    attributes = []
-    for rdn in asn1_name:
-        oid = x509.ObjectIdentifier(str(rdn[0]["type"]))
-        val = str(der_decode(rdn[0]["value"])[0])
-        attributes.append(x509.NameAttribute(oid, val))
-    return x509.Name(attributes)
+def _cert_key(x509_cert):
+    """Return the key for x509_cert in x509_certs_by_serial.
+
+    That's the certificate's DER-encoded issuer name, and serial number.
+    """
+    return x509_cert.issuer.public_bytes(), x509_cert.serial_number
 
 
 def get_x509_certificates(pe):
@@ -149,7 +123,7 @@ def get_x509_certificates(pe):
         for cert in signed_data["certificates"]:
             cert = der_encode(cert["certificate"])
             x509_cert = x509.load_der_x509_certificate(cert, default_backend())
-            x509_certs_by_serial[x509_cert.issuer, x509_cert.serial_number] = x509_cert
+            x509_certs_by_serial[_cert_key(x509_cert)] = x509_cert
 
     return x509_certs_by_serial
 
@@ -159,11 +133,6 @@ def get_attribute(attributes, type_):
     for a in attributes:
         if a["type"] == type_:
             return a["values"]
-
-
-CRYPTO_DIGEST_BY_OID = {id_sha1: hashes.SHA1(), id_sha256: hashes.SHA256()}
-
-DIGEST_NAME_BY_OID = {id_sha1: "sha1", id_sha256: "sha256"}
 
 
 def verify_pefile_signature(f, pe):
@@ -187,7 +156,7 @@ def verify_pefile_signature(f, pe):
             signed_data["contentInfo"]["content"], SpcIndirectDataContent()
         )[0]
         digest_algo_oid = spc["messageDigest"]["digestAlgorithm"]["algorithm"]
-        digest_algo = DIGEST_NAME_BY_OID[digest_algo_oid]
+        digest_algo = digest_name_from_oid(digest_algo_oid)
 
         # Calculate digest of the SPC from the signature
         e_spc = der_encode(spc)
@@ -226,7 +195,7 @@ def verify_pefile_digest(f, pe):
         )[0]
         file_digest = spc["messageDigest"]["digest"].asOctets()
         digest_algo_oid = spc["messageDigest"]["digestAlgorithm"]["algorithm"]
-        a_digest = calc_authenticode_digest(f, DIGEST_NAME_BY_OID[digest_algo_oid])
+        a_digest = calc_authenticode_digest(f, digest_name_from_oid(digest_algo_oid))
 
         if file_digest != a_digest:
             return (
@@ -246,7 +215,7 @@ def verify_signed_data(signed_data, x509_certs_by_serial):
     for cert in signed_data["certificates"]:
         cert = der_encode(cert["certificate"])
         x509_cert = x509.load_der_x509_certificate(cert, default_backend())
-        x509_certs_by_serial[x509_cert.issuer, x509_cert.serial_number] = x509_cert
+        x509_certs_by_serial[_cert_key(x509_cert)] = x509_cert
 
     for info in signed_data["signerInfos"]:
         i_passed, message = verify_signer_info(info, x509_certs_by_serial)
@@ -276,9 +245,9 @@ def verify_pefile_rfc3161_timestamp(f, pe):
                 if a["type"] == id_timestampSignature:  # RFC3161 timestamps
                     # Calculate the hash of our signature
                     # TODO: don't hardcode the digest algorithm
-                    digest_algo = DIGEST_NAME_BY_OID[
+                    digest_algo = digest_name_from_oid(
                         info["digestAlgorithm"]["algorithm"]
-                    ]
+                    )
                     signature_digest = hashlib.new(
                         digest_algo, info["encryptedDigest"].asOctets()
                     ).digest()

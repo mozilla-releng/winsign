@@ -66,10 +66,10 @@ async def sign_file(
     Args:
         infile (str): Path to the unsigned file
         outfile (str): Path to where the signed file will be written
-        digest_algo (str): Which digest algorithm to use. Generally 'sha1' or 'sha256'
+        digest_algo (str): Which digest algorithm to use. One of 'sha1', 'sha256', 'sha384' or 'sha512'
         certs (list of x509 certificates): certificates to attach to the new signature
         cafile (str): path to cafile of the cert we use to sign
-        timestampfile (str): path to the ca for verifying the timestamp
+        timestampfile (str): path to the ca for verifying the timestamp, if any
         signer (function): Function that takes (digest, digest_algo) and
                            returns bytes of the signature. Normally this will
                            be using a private key object to sign the digest.

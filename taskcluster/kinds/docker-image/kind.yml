@@ -22,3 +22,10 @@ tasks:
             PYTHON_VERSIONS: "3.11 3.12 3.13 3.14"
             UV_VERSION: *uv_version
             PARENT_IMAGE: debian:13
+    tox-deb14:
+        definition: tox
+        args:
+            PYTHON_VERSIONS: "3.11 3.12 3.13 3.14"
+            UV_VERSION: *uv_version
+            # TODO: switch to debian:14 once forky is released
+            PARENT_IMAGE: debian:forky

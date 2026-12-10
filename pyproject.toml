@@ -24,7 +24,6 @@ dependencies = [
     "cryptography >= 39",
     "pyasn1",
     "pyasn1_modules >= 0.2.6",
-    "rsa",
 ]
 
 [dependency-groups]

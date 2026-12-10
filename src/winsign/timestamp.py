@@ -45,7 +45,7 @@ async def get_rfc3161_timestamp(digest_algo, message, timestamp_url=None):
     """Retrieve an RFC3161 timestamp countersignature.
 
     Args:
-        digest_algo (str): digest algorithm to use. e.g. 'sha1' or 'sha256'
+        digest_algo (str): digest algorithm to use. e.g. 'sha256' or 'sha384'
         message (str): the message to get a counter signature for. This is
                        usally the encryptedDigest of our file's signerInfo section.
         timestamp_url (str): what service to use to fetch the timestamp countersignature from.
@@ -118,7 +118,7 @@ async def add_rfc3161_timestamp(sig, digest_algo, timestamp_url=None):
 
     Arguments:
         sig (SignedData): signature to add timestamp
-        digest_algo (str): digest algorithm to use ('sha1' or 'sha256')
+        digest_algo (str): digest algorithm to use ('sha1', 'sha256', 'sha384' or 'sha512')
         timestamp_url (str): URL to fetch timestamp from. A default is used if
                              None is set.
 

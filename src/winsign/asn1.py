@@ -5,9 +5,11 @@ import logging
 from binascii import hexlify
 from datetime import datetime
 
+from cryptography.hazmat.primitives.serialization import Encoding
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
 from pyasn1.type import char, namedtype, namedval, tag, univ, useful
+from pyasn1_modules import rfc4055, rfc5652
 from pyasn1_modules.rfc2315 import (
     Attribute,
     Certificate,
@@ -16,39 +18,68 @@ from pyasn1_modules.rfc2315 import (
     DigestInfo,
     SignedData,
     SignerInfo,
-    TBSCertificate,
 )
 
 log = logging.getLogger(__name__)
 
-id_contentType = univ.ObjectIdentifier("1.2.840.113549.1.9.3")
-id_counterSignature = univ.ObjectIdentifier("1.2.840.113549.1.9.6")
+id_contentType = rfc5652.id_contentType
+id_counterSignature = rfc5652.id_countersignature
+id_messageDigest = rfc5652.id_messageDigest
+id_rsaEncryption = rfc4055.rsaEncryption
+id_sha1 = rfc4055.id_sha1
+id_sha256 = rfc4055.id_sha256
+id_sha384 = rfc4055.id_sha384
+id_sha512 = rfc4055.id_sha512
+id_signedData = rfc5652.id_signedData
+id_signingTime = rfc5652.id_signingTime
+
+# Microsoft OIDs used in Authenticode
 id_individualCodeSigning = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.21")
-id_messageDigest = univ.ObjectIdentifier("1.2.840.113549.1.9.4")
-id_rsaEncryption = univ.ObjectIdentifier("1.2.840.113549.1.1.1")
-id_sha1 = univ.ObjectIdentifier("1.3.14.3.2.26")
-id_sha256 = univ.ObjectIdentifier("2.16.840.1.101.3.4.2.1")
-id_signedData = univ.ObjectIdentifier("1.2.840.113549.1.7.2")
-id_signingTime = univ.ObjectIdentifier("1.2.840.113549.1.9.5")
 id_spcIndirectDataContext = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.4")
 id_spcSpOpusInfo = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.12")
 id_spcStatementType = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.11")
 id_timestampSignature = univ.ObjectIdentifier("1.3.6.1.4.1.311.3.3.1")
 
 
-algo_sha1 = (
-    DigestAlgorithmIdentifier()
-    .setComponentByName("algorithm", id_sha1)
-    .setComponentByName("parameters", univ.Null(""))
-)
+# Supported digest algorithms, by the names used throughout winsign (and by
+# hashlib / osslsigncode's -h option)
+DIGEST_OID_BY_NAME = {
+    "sha1": id_sha1,
+    "sha256": id_sha256,
+    "sha384": id_sha384,
+    "sha512": id_sha512,
+}
+DIGEST_NAME_BY_OID = {oid: name for name, oid in DIGEST_OID_BY_NAME.items()}
+SUPPORTED_DIGEST_ALGOS = tuple(DIGEST_OID_BY_NAME)
 
-algo_sha256 = (
-    DigestAlgorithmIdentifier()
-    .setComponentByName("algorithm", id_sha256)
-    .setComponentByName("parameters", univ.Null(""))
-)
 
-ASN_DIGEST_ALGO_MAP = {"sha1": algo_sha1, "sha256": algo_sha256}
+def _make_digest_algorithm_identifier(oid):
+    return (
+        DigestAlgorithmIdentifier()
+        .setComponentByName("algorithm", oid)
+        .setComponentByName("parameters", univ.Null(""))
+    )
+
+
+ASN_DIGEST_ALGO_MAP = {
+    name: _make_digest_algorithm_identifier(oid)
+    for name, oid in DIGEST_OID_BY_NAME.items()
+}
+algo_sha1 = ASN_DIGEST_ALGO_MAP["sha1"]
+algo_sha256 = ASN_DIGEST_ALGO_MAP["sha256"]
+
+
+def digest_name_from_oid(oid):
+    """Return the winsign digest name (e.g. 'sha256') for a digest OID.
+
+    Raises:
+        ValueError: the digest algorithm isn't supported
+
+    """
+    try:
+        return DIGEST_NAME_BY_OID[oid]
+    except KeyError:
+        raise ValueError(f"Unsupported digest algorithm: {oid}") from None
 
 
 class SpcString(univ.Choice):
@@ -177,24 +208,16 @@ def calc_signerinfo_digest(signer_info, digest_algo):
 
 
 def x509_to_pkcs7(cert):
-    """Convert an x509 certificate to a PKCS7 TBSCertificate.
+    """Convert an x509 certificate to a PKCS7 Certificate.
 
     Args:
         cert (x509 object): x509 certificate to convert
 
     Returns:
-        TBSCertificate that represents the same x509 cert
+        Certificate that represents the same x509 cert
 
     """
-    tbsCert, _ = der_decode(cert.tbs_certificate_bytes, TBSCertificate())
-    retval = Certificate()
-    retval["tbsCertificate"] = tbsCert
-    retval["signatureAlgorithm"]["algorithm"] = (
-        cert.signature_algorithm_oid.dotted_string
-    )
-    retval["signatureAlgorithm"]["parameters"] = univ.Null("")
-    retval["signatureValue"] = univ.BitString.fromHexString(hexlify(cert.signature))
-    return retval
+    return der_decode(cert.public_bytes(Encoding.DER), Certificate())[0]
 
 
 def copy_signer_info(old_si, pkcs7_cert):
@@ -202,7 +225,7 @@ def copy_signer_info(old_si, pkcs7_cert):
 
     Args:
         old_si (SignerInfo object): original SignerInfo to copy
-        pkcs7_cert (TBSCertificate object): certificate to inject
+        pkcs7_cert (Certificate object): certificate to inject
 
     Returns:
         New SignerInfo object.
@@ -272,10 +295,7 @@ async def resign(old_sig, certs, signer):
     new_si = copy_signer_info(
         old_sig["signerInfos"][0], new_sig["certificates"][0]["certificate"]
     )
-    if new_si["digestAlgorithm"]["algorithm"] == id_sha1:
-        digest_algo = "sha1"
-    elif new_si["digestAlgorithm"]["algorithm"] == id_sha256:
-        digest_algo = "sha256"
+    digest_algo = digest_name_from_oid(new_si["digestAlgorithm"]["algorithm"])
     signer_digest = calc_signerinfo_digest(new_si, digest_algo)
     log.debug("Digest to sign is: %s", hexlify(signer_digest))
     new_si["encryptedDigest"] = await signer(signer_digest, digest_algo)
@@ -299,23 +319,22 @@ def der_header_length(encoded):
         length (int)
 
     """
-    hlen = 1
-    i = 0
-    tag = encoded[i]
-    # If the tag isn't universal, it may take more than one byte
-    if tag & 0b11000000 != 0 and tag & 0b11111 == 0b11111:
-        hlen += 1
-        i += 1
+    tag = encoded[0]
+    i = 1
+    # High tag number form: the tag continues in subsequent bytes, the last
+    # of which has the high bit clear
+    if tag & 0b11111 == 0b11111:
         while encoded[i] & 0b10000000:
-            hlen += 1
             i += 1
+        i += 1
 
     length = encoded[i]
-    hlen += 1
+    i += 1
+    # Long form length: the low bits give the number of subsequent length bytes
     if length & 0b10000000:
-        hlen += int(length & 0b01111111)
+        i += length & 0b01111111
 
-    return hlen
+    return i
 
 
 def calc_spc_digest(encoded_content, digest_algo):
