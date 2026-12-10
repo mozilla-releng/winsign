@@ -63,6 +63,22 @@ Iq4ITEtYW5tfl1hf8AyEmz0=
 """
 
 
+class OsslsigncodeError(OSError):
+    """osslsigncode returned with non-zero status."""
+
+    def __init__(self, command, output):
+        """Record the failed osslsigncode subcommand and its output."""
+        super().__init__("osslsigncode failed")
+        self.command = command
+        self.output = output
+
+    def log(self):
+        """Log the failure and osslsigncode's output via log.error."""
+        log.error("osslsigncode failed when running %s:", self.command)
+        for line in self.output.split("\n"):
+            log.error(line)
+
+
 def osslsigncode(args, log_errors=True):
     """Run a command using `osslsigncode`.
 
@@ -77,8 +93,8 @@ def osslsigncode(args, log_errors=True):
         None on success.
 
     Raises:
-        OSError: osslsigncode returned with non-zero status. Errors are logged
-                 via log.error
+        OsslsigncodeError: osslsigncode returned with non-zero status. Errors
+                           are logged via log.error if log_errors is True
 
     """
     cmd = ["osslsigncode"] + list(args)
@@ -87,11 +103,10 @@ def osslsigncode(args, log_errors=True):
         cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, encoding="utf8"
     )
     if p.returncode != 0:
+        error = OsslsigncodeError(args[0], p.stdout)
         if log_errors:
-            log.error("osslsigncode failed when running %s:", args[0])
-            for line in p.stdout.split("\n"):
-                log.error(line)
-        raise OSError("osslsigncode failed")
+            error.log()
+        raise error
 
 
 def run_sign_command(
@@ -297,18 +312,49 @@ def write_signature(infile, outfile, sig, certs, cafile, timestampfile, wrap_sig
         with open(sigfile, "wb") as sf:
             sf.write(cert)
 
-        cmd = [
-            "attach-signature",
-            "-sigin",
-            sigfile,
-            "-CAfile",
-            cafile,
-            "-untrusted",
-            timestampfile,
-            "-in",
-            infile,
-            "-out",
-            outfile,
-        ]
+        ca_args = ["-CAfile", cafile, "-untrusted", timestampfile]
+        io_args = ["-in", infile, "-out", outfile]
+        _attach_signature(["-sigin", sigfile], ca_args, io_args)
 
-        osslsigncode(cmd)
+
+# Whether attach-signature accepts -CAfile and -untrusted. None until we've
+# found out by trying.
+_attach_accepts_ca_args = None
+
+
+def _attach_signature(sig_args, ca_args, io_args):
+    """Run osslsigncode attach-signature.
+
+    Before 2.14, attach-signature verifies the attached signature's
+    certificate chain, and needs -CAfile and -untrusted to do so. From 2.14 it
+    only checks the file digest, and rejects those options as unknown. So we
+    pass them, and if osslsigncode rejects them we try again without, and
+    remember that for subsequent calls.
+    """
+    global _attach_accepts_ca_args
+
+    if _attach_accepts_ca_args is not False:
+        try:
+            # ca_args must come last: osslsigncode stops parsing options at
+            # the first one it doesn't know, and treats the remaining
+            # arguments as the input and output files if those haven't been
+            # set yet. In that case it fails without saying "Unknown option".
+            osslsigncode(
+                ["attach-signature"] + sig_args + io_args + ca_args, log_errors=False
+            )
+        except OsslsigncodeError as e:
+            if _attach_accepts_ca_args or not _rejects_ca_args(e.output):
+                e.log()
+                raise
+            log.debug("osslsigncode doesn't accept -CAfile/-untrusted; retrying")
+            _attach_accepts_ca_args = False
+        else:
+            _attach_accepts_ca_args = True
+            return
+
+    osslsigncode(["attach-signature"] + sig_args + io_args)
+
+
+def _rejects_ca_args(output):
+    """Whether osslsigncode output says it rejected -CAfile or -untrusted."""
+    return any(f"Unknown option: {opt}" in output for opt in ("-CAfile", "-untrusted"))
