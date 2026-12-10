@@ -41,6 +41,16 @@ def build_parser():
     parser.add_argument(
         "--key", dest="priv_key", help="private key used to sign", required=True
     )
+    parser.add_argument(
+        "--cafile",
+        help="CA certificates used by osslsigncode < 2.14 to verify the signature "
+        "when attaching it. defaults to the --certs file",
+    )
+    parser.add_argument(
+        "--timestamp-cafile",
+        help="CA certificates used by osslsigncode < 2.14 to verify the timestamp "
+        "when attaching it",
+    )
     parser.add_argument("-n", dest="comment", help="comment to include in signature")
     parser.add_argument("-i", dest="url", help="url to include in signature")
     parser.add_argument(
@@ -108,6 +118,8 @@ async def async_main(argv=None):
             args.digest_algo,
             certs,
             signer,
+            cafile=args.cafile or args.certs,
+            timestampfile=args.timestamp_cafile,
             url=args.url,
             comment=args.comment,
             timestamp_style=args.timestamp,

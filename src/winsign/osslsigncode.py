@@ -286,7 +286,8 @@ def write_signature(infile, outfile, sig, certs, cafile, timestampfile, wrap_sig
         sig (str): bytes of signature to add into the file
         certs (list of x509 certificates): certificates to attach to the new signature
         cafile (str): path to the corresponding cafile to match the cert
-        timestampfile (str): path to the ca bundle for validating the timestamp
+        timestampfile (str): path to the ca bundle for validating the timestamp,
+                             or None
         wrap_sig (bool): True if the signature should be wrapped in a WIN_CERTIFICATE structure (osslsigncode <2.6)
 
     Returns:
@@ -312,7 +313,9 @@ def write_signature(infile, outfile, sig, certs, cafile, timestampfile, wrap_sig
         with open(sigfile, "wb") as sf:
             sf.write(cert)
 
-        ca_args = ["-CAfile", cafile, "-untrusted", timestampfile]
+        ca_args = ["-CAfile", cafile]
+        if timestampfile:
+            ca_args += ["-untrusted", timestampfile]
         io_args = ["-in", infile, "-out", outfile]
         _attach_signature(["-sigin", sigfile], ca_args, io_args)
 

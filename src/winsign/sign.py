@@ -69,7 +69,7 @@ async def sign_file(
         digest_algo (str): Which digest algorithm to use. Generally 'sha1' or 'sha256'
         certs (list of x509 certificates): certificates to attach to the new signature
         cafile (str): path to cafile of the cert we use to sign
-        timestampfile (str): path to the ca for verifying the timestamp
+        timestampfile (str): path to the ca for verifying the timestamp, if any
         signer (function): Function that takes (digest, digest_algo) and
                            returns bytes of the signature. Normally this will
                            be using a private key object to sign the digest.
