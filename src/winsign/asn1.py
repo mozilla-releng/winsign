@@ -5,6 +5,7 @@ import logging
 from binascii import hexlify
 from datetime import datetime
 
+from cryptography.hazmat.primitives.serialization import Encoding
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
 from pyasn1.type import char, namedtype, namedval, tag, univ, useful
@@ -16,7 +17,6 @@ from pyasn1_modules.rfc2315 import (
     DigestInfo,
     SignedData,
     SignerInfo,
-    TBSCertificate,
 )
 
 log = logging.getLogger(__name__)
@@ -205,24 +205,16 @@ def calc_signerinfo_digest(signer_info, digest_algo):
 
 
 def x509_to_pkcs7(cert):
-    """Convert an x509 certificate to a PKCS7 TBSCertificate.
+    """Convert an x509 certificate to a PKCS7 Certificate.
 
     Args:
         cert (x509 object): x509 certificate to convert
 
     Returns:
-        TBSCertificate that represents the same x509 cert
+        Certificate that represents the same x509 cert
 
     """
-    tbsCert, _ = der_decode(cert.tbs_certificate_bytes, TBSCertificate())
-    retval = Certificate()
-    retval["tbsCertificate"] = tbsCert
-    retval["signatureAlgorithm"]["algorithm"] = (
-        cert.signature_algorithm_oid.dotted_string
-    )
-    retval["signatureAlgorithm"]["parameters"] = univ.Null("")
-    retval["signatureValue"] = univ.BitString.fromHexString(hexlify(cert.signature))
-    return retval
+    return der_decode(cert.public_bytes(Encoding.DER), Certificate())[0]
 
 
 def copy_signer_info(old_si, pkcs7_cert):
@@ -230,7 +222,7 @@ def copy_signer_info(old_si, pkcs7_cert):
 
     Args:
         old_si (SignerInfo object): original SignerInfo to copy
-        pkcs7_cert (TBSCertificate object): certificate to inject
+        pkcs7_cert (Certificate object): certificate to inject
 
     Returns:
         New SignerInfo object.
