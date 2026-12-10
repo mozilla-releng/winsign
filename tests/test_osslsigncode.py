@@ -60,7 +60,7 @@ def osslsigncode_verify(filename, substr=b""):
 
 
 @pytest.mark.parametrize("test_file", TEST_PE_FILES + TEST_MSI_FILES)
-@pytest.mark.parametrize("digest_algo", ["sha1", "sha256"])
+@pytest.mark.parametrize("digest_algo", ["sha1", "sha256", "sha384", "sha512"])
 @pytest.mark.asyncio
 async def test_sign_file(test_file, digest_algo, tmp_path, signing_keys):
     """Check that we can sign with the osslsign wrapper."""

@@ -128,7 +128,7 @@ def run_sign_command(
         outfile (str): Path to where the signed file will be written
         cert (str): Path to where the PEM encoded public certificate(s) are located
         key (str): Path to where the PEM encoded private key is located
-        digest_algo (str): Which digest algorithm to use. Generally 'sha1' or 'sha256'
+        digest_algo (str): Which digest algorithm to use. One of 'sha1', 'sha256', 'sha384' or 'sha512'
         url (str): A URL to embed into the signature
         comment (str): A string to embed into the signature
         crosscert (str): Extra certificates to attach to the signature
@@ -221,7 +221,7 @@ def get_dummy_signature(infile, digest_algo, url=None, comment=None, crosscert=N
     Args:
         infile (str): Path to the file to generate a dummy signature for
         digest_algo (str): What digest algorithm to use. Should be one of
-                           'sha1', or 'sha256'
+                           'sha1', 'sha256', 'sha384' or 'sha512'
         url (str): A URL to embed into the signature
         comment (str): A string to embed into the signature
         crosscert (str): Extra certificates to attach to the signature

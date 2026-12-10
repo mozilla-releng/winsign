@@ -35,7 +35,7 @@ CLI Usage
 
    usage: winsign [-h] --certs CERTS --key PRIV_KEY [--cafile CAFILE]
                   [--timestamp-cafile TIMESTAMP_CAFILE] [-n COMMENT] [-i URL]
-                  -d {sha1,sha256} [-t {old,rfc3161}] [-v] [-q]
+                  -d {sha1,sha256,sha384,sha512} [-t {old,rfc3161}] [-v] [-q]
                   infile [outfile]
 
    positional arguments:
@@ -54,8 +54,8 @@ CLI Usage
                            the timestamp when attaching it
      -n COMMENT            comment to include in signature
      -i URL                url to include in signature
-     -d {sha1,sha256}      digest to use for signing. must be one of sha1 or
-                           sha256
+     -d {sha1,sha256,sha384,sha512}
+                           digest to use for signing
      -t {old,rfc3161}
      -v, --verbose
      -q, --quiet

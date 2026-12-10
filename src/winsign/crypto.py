@@ -4,22 +4,27 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, utils
 
+CRYPTO_DIGEST_BY_NAME = {
+    "sha1": hashes.SHA1(),  # nosec
+    "sha256": hashes.SHA256(),
+    "sha384": hashes.SHA384(),
+    "sha512": hashes.SHA512(),
+}
+
 
 def sign_signer_digest(priv_key, digest_algo, signer_digest):
     """Sign a digest with a private key.
 
     Args:
         priv_key (private key): private key to sign with
-        digest_algo (str): one of 'sha1', or 'sha256'
+        digest_algo (str): one of 'sha1', 'sha256', 'sha384' or 'sha512'
         signer_digest (bytes): digest to sign
 
     Returns:
         The signature as a byte string
 
     """
-    crypto_digest = {"sha1": hashes.SHA1(), "sha256": hashes.SHA256()}[  # nosec
-        digest_algo
-    ]
+    crypto_digest = CRYPTO_DIGEST_BY_NAME[digest_algo]
     signature = priv_key.sign(
         signer_digest, padding.PKCS1v15(), utils.Prehashed(crypto_digest)
     )

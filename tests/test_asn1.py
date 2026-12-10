@@ -4,7 +4,12 @@ import pytest
 from pyasn1.codec.der.encoder import encode as der_encode
 from pyasn1.type import tag, univ
 
-from winsign.asn1 import der_header_length
+from winsign.asn1 import (
+    DIGEST_OID_BY_NAME,
+    SUPPORTED_DIGEST_ALGOS,
+    der_header_length,
+    digest_name_from_oid,
+)
 
 
 @pytest.mark.parametrize(
@@ -30,3 +35,16 @@ def test_der_header_length(value):
     encoded = der_encode(value)
     content_length = len(value.asOctets())
     assert der_header_length(encoded) == len(encoded) - content_length
+
+
+@pytest.mark.parametrize("name", SUPPORTED_DIGEST_ALGOS)
+def test_digest_name_from_oid(name):
+    """Digest OIDs map back to their names."""
+    assert digest_name_from_oid(DIGEST_OID_BY_NAME[name]) == name
+
+
+def test_digest_name_from_oid_unsupported():
+    """Unsupported digest OIDs raise ValueError."""
+    with pytest.raises(ValueError):
+        # md5
+        digest_name_from_oid(univ.ObjectIdentifier("1.2.840.113549.2.5"))

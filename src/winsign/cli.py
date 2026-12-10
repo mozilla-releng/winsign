@@ -9,6 +9,7 @@ import tempfile
 from argparse import ArgumentParser
 from pathlib import Path
 
+from winsign.asn1 import SUPPORTED_DIGEST_ALGOS
 from winsign.crypto import load_pem_certs, load_private_key
 from winsign.sign import key_signer, sign_file
 
@@ -57,8 +58,8 @@ def build_parser():
     parser.add_argument(
         "-d",
         dest="digest_algo",
-        help="digest to use for signing. must be one of sha1 or sha256",
-        choices=["sha1", "sha256"],
+        help="digest to use for signing",
+        choices=SUPPORTED_DIGEST_ALGOS,
         required=True,
     )
     parser.add_argument("-t", dest="timestamp", choices=["old", "rfc3161"])

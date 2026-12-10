@@ -28,6 +28,8 @@ id_messageDigest = univ.ObjectIdentifier("1.2.840.113549.1.9.4")
 id_rsaEncryption = univ.ObjectIdentifier("1.2.840.113549.1.1.1")
 id_sha1 = univ.ObjectIdentifier("1.3.14.3.2.26")
 id_sha256 = univ.ObjectIdentifier("2.16.840.1.101.3.4.2.1")
+id_sha384 = univ.ObjectIdentifier("2.16.840.1.101.3.4.2.2")
+id_sha512 = univ.ObjectIdentifier("2.16.840.1.101.3.4.2.3")
 id_signedData = univ.ObjectIdentifier("1.2.840.113549.1.7.2")
 id_signingTime = univ.ObjectIdentifier("1.2.840.113549.1.9.5")
 id_spcIndirectDataContext = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.4")
@@ -36,19 +38,45 @@ id_spcStatementType = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.11")
 id_timestampSignature = univ.ObjectIdentifier("1.3.6.1.4.1.311.3.3.1")
 
 
-algo_sha1 = (
-    DigestAlgorithmIdentifier()
-    .setComponentByName("algorithm", id_sha1)
-    .setComponentByName("parameters", univ.Null(""))
-)
+# Supported digest algorithms, by the names used throughout winsign (and by
+# hashlib / osslsigncode's -h option)
+DIGEST_OID_BY_NAME = {
+    "sha1": id_sha1,
+    "sha256": id_sha256,
+    "sha384": id_sha384,
+    "sha512": id_sha512,
+}
+DIGEST_NAME_BY_OID = {oid: name for name, oid in DIGEST_OID_BY_NAME.items()}
+SUPPORTED_DIGEST_ALGOS = tuple(DIGEST_OID_BY_NAME)
 
-algo_sha256 = (
-    DigestAlgorithmIdentifier()
-    .setComponentByName("algorithm", id_sha256)
-    .setComponentByName("parameters", univ.Null(""))
-)
 
-ASN_DIGEST_ALGO_MAP = {"sha1": algo_sha1, "sha256": algo_sha256}
+def _make_digest_algorithm_identifier(oid):
+    return (
+        DigestAlgorithmIdentifier()
+        .setComponentByName("algorithm", oid)
+        .setComponentByName("parameters", univ.Null(""))
+    )
+
+
+ASN_DIGEST_ALGO_MAP = {
+    name: _make_digest_algorithm_identifier(oid)
+    for name, oid in DIGEST_OID_BY_NAME.items()
+}
+algo_sha1 = ASN_DIGEST_ALGO_MAP["sha1"]
+algo_sha256 = ASN_DIGEST_ALGO_MAP["sha256"]
+
+
+def digest_name_from_oid(oid):
+    """Return the winsign digest name (e.g. 'sha256') for a digest OID.
+
+    Raises:
+        ValueError: the digest algorithm isn't supported
+
+    """
+    try:
+        return DIGEST_NAME_BY_OID[oid]
+    except KeyError:
+        raise ValueError(f"Unsupported digest algorithm: {oid}") from None
 
 
 class SpcString(univ.Choice):
@@ -272,10 +300,7 @@ async def resign(old_sig, certs, signer):
     new_si = copy_signer_info(
         old_sig["signerInfos"][0], new_sig["certificates"][0]["certificate"]
     )
-    if new_si["digestAlgorithm"]["algorithm"] == id_sha1:
-        digest_algo = "sha1"
-    elif new_si["digestAlgorithm"]["algorithm"] == id_sha256:
-        digest_algo = "sha256"
+    digest_algo = digest_name_from_oid(new_si["digestAlgorithm"]["algorithm"])
     signer_digest = calc_signerinfo_digest(new_si, digest_algo)
     log.debug("Digest to sign is: %s", hexlify(signer_digest))
     new_si["encryptedDigest"] = await signer(signer_digest, digest_algo)

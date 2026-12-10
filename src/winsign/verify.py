@@ -7,7 +7,6 @@ import cryptography.exceptions
 import rsa
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
-from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, utils
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
@@ -19,12 +18,12 @@ from winsign.asn1 import (
     SpcIndirectDataContent,
     calc_signerinfo_digest,
     calc_spc_digest,
+    digest_name_from_oid,
     id_counterSignature,
     id_messageDigest,
-    id_sha1,
-    id_sha256,
     id_timestampSignature,
 )
+from winsign.crypto import CRYPTO_DIGEST_BY_NAME
 from winsign.pefile import calc_authenticode_digest, calc_checksum, pefile
 
 
@@ -91,8 +90,8 @@ def verify_signer_info(signer_info, x509_certs_by_serial):
 
     signature = signer_info["encryptedDigest"].asOctets()
     digest_oid = signer_info["digestAlgorithm"]["algorithm"]
-    crypto_digest = CRYPTO_DIGEST_BY_OID[digest_oid]
-    digest_algo = DIGEST_NAME_BY_OID[digest_oid]
+    digest_algo = digest_name_from_oid(digest_oid)
+    crypto_digest = CRYPTO_DIGEST_BY_NAME[digest_algo]
     message = calc_signerinfo_digest(signer_info, digest_algo)
 
     try:
@@ -161,11 +160,6 @@ def get_attribute(attributes, type_):
             return a["values"]
 
 
-CRYPTO_DIGEST_BY_OID = {id_sha1: hashes.SHA1(), id_sha256: hashes.SHA256()}
-
-DIGEST_NAME_BY_OID = {id_sha1: "sha1", id_sha256: "sha256"}
-
-
 def verify_pefile_signature(f, pe):
     """Verifies that the signature in this PE file is valid."""
     # TODO: Check that the message being signed refers to something.
@@ -187,7 +181,7 @@ def verify_pefile_signature(f, pe):
             signed_data["contentInfo"]["content"], SpcIndirectDataContent()
         )[0]
         digest_algo_oid = spc["messageDigest"]["digestAlgorithm"]["algorithm"]
-        digest_algo = DIGEST_NAME_BY_OID[digest_algo_oid]
+        digest_algo = digest_name_from_oid(digest_algo_oid)
 
         # Calculate digest of the SPC from the signature
         e_spc = der_encode(spc)
@@ -226,7 +220,7 @@ def verify_pefile_digest(f, pe):
         )[0]
         file_digest = spc["messageDigest"]["digest"].asOctets()
         digest_algo_oid = spc["messageDigest"]["digestAlgorithm"]["algorithm"]
-        a_digest = calc_authenticode_digest(f, DIGEST_NAME_BY_OID[digest_algo_oid])
+        a_digest = calc_authenticode_digest(f, digest_name_from_oid(digest_algo_oid))
 
         if file_digest != a_digest:
             return (
@@ -276,9 +270,9 @@ def verify_pefile_rfc3161_timestamp(f, pe):
                 if a["type"] == id_timestampSignature:  # RFC3161 timestamps
                     # Calculate the hash of our signature
                     # TODO: don't hardcode the digest algorithm
-                    digest_algo = DIGEST_NAME_BY_OID[
+                    digest_algo = digest_name_from_oid(
                         info["digestAlgorithm"]["algorithm"]
-                    ]
+                    )
                     signature_digest = hashlib.new(
                         digest_algo, info["encryptedDigest"].asOctets()
                     ).digest()
