@@ -299,23 +299,22 @@ def der_header_length(encoded):
         length (int)
 
     """
-    hlen = 1
-    i = 0
-    tag = encoded[i]
-    # If the tag isn't universal, it may take more than one byte
-    if tag & 0b11000000 != 0 and tag & 0b11111 == 0b11111:
-        hlen += 1
-        i += 1
+    tag = encoded[0]
+    i = 1
+    # High tag number form: the tag continues in subsequent bytes, the last
+    # of which has the high bit clear
+    if tag & 0b11111 == 0b11111:
         while encoded[i] & 0b10000000:
-            hlen += 1
             i += 1
+        i += 1
 
     length = encoded[i]
-    hlen += 1
+    i += 1
+    # Long form length: the low bits give the number of subsequent length bytes
     if length & 0b10000000:
-        hlen += int(length & 0b01111111)
+        i += length & 0b01111111
 
-    return hlen
+    return i
 
 
 def calc_spc_digest(encoded_content, digest_algo):
