@@ -228,7 +228,7 @@ tasks:
                           features:
                               taskclusterProxy: true
 
-                          image: mozillareleases/taskgraph:decision-v17.0.0
+                          image: mozillareleases/taskgraph:decision-v17.0.0@sha256:bf05dc1a9baeb07972fa5afbfad92bf02eb42e3b2e3384aa1f9fe33927a3b3aa
                           maxRunTime: 1800
 
                           command:
