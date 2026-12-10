@@ -2,7 +2,7 @@
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, utils
+from cryptography.hazmat.primitives.asymmetric import padding, rsa, utils
 
 
 def sign_signer_digest(priv_key, digest_algo, signer_digest):
@@ -39,8 +39,16 @@ def write_pem_cert(cert, filename):
 
 
 def load_private_key(data):
-    """Load private key from a PEM encoded string."""
-    return serialization.load_pem_private_key(data, password=None)
+    """Load an RSA private key from a PEM encoded string.
+
+    Raises:
+        TypeError: the key is not an RSA key
+
+    """
+    key = serialization.load_pem_private_key(data, password=None)
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise TypeError(f"Unsupported private key type: {type(key).__name__}")
+    return key
 
 
 def load_pem_cert(pem_data):

@@ -9,6 +9,7 @@ from cryptography import x509
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, utils
+from cryptography.hazmat.primitives.asymmetric import rsa as crypto_rsa
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
 from pyasn1_modules.rfc2315 import ContentInfo, SignedData, SignerInfo
@@ -88,6 +89,8 @@ def verify_signer_info(signer_info, x509_certs_by_serial):
     )
     x509_cert = x509_certs_by_serial[issuer, cert_serial]
     pkey = x509_cert.public_key()
+    if not isinstance(pkey, crypto_rsa.RSAPublicKey):
+        return False, f"{x509_cert.subject}: unsupported key type"
 
     signature = signer_info["encryptedDigest"].asOctets()
     digest_oid = signer_info["digestAlgorithm"]["algorithm"]

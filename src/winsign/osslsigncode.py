@@ -145,10 +145,10 @@ def run_sign_command(
         cmd += ["-n", comment]
     if crosscert:
         cmd += ["-ac", crosscert]
-    if timestamp_style == "old":
-        cmd += ["-t", timestamp_url]
-    elif timestamp_style == "rfc3161":
-        cmd += ["-ts", timestamp_url]
+    if timestamp_style in ("old", "rfc3161"):
+        if timestamp_url is None:
+            raise ValueError("timestamp_url is required when timestamp_style is set")
+        cmd += ["-t" if timestamp_style == "old" else "-ts", timestamp_url]
 
     osslsigncode(cmd)
 
@@ -297,18 +297,9 @@ def write_signature(infile, outfile, sig, certs, cafile, timestampfile, wrap_sig
         with open(sigfile, "wb") as sf:
             sf.write(cert)
 
-        cmd = [
-            "attach-signature",
-            "-sigin",
-            sigfile,
-            "-CAfile",
-            cafile,
-            "-untrusted",
-            timestampfile,
-            "-in",
-            infile,
-            "-out",
-            outfile,
-        ]
+        cmd = ["attach-signature", "-sigin", sigfile, "-CAfile", cafile]
+        if timestampfile is not None:
+            cmd += ["-untrusted", timestampfile]
+        cmd += ["-in", infile, "-out", outfile]
 
         osslsigncode(cmd)
