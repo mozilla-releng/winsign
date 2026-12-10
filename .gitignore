@@ -6,6 +6,7 @@ dist/
 
 .coverage
 .tox
+.mypy_cache
 .eggs
 .python-version
 *.so
