@@ -2,6 +2,8 @@
 
 import hashlib
 from binascii import hexlify
+from collections.abc import Iterable
+from typing import Any, BinaryIO, TypeAlias
 
 import cryptography.exceptions
 import rsa
@@ -12,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, utils
 from cryptography.hazmat.primitives.asymmetric import rsa as crypto_rsa
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
+from pyasn1.type import univ
 from pyasn1_modules.rfc2315 import ContentInfo, SignedData, SignerInfo
 from pyasn1_modules.rfc3161 import TSTInfo
 from pyasn1_modules.rfc3852 import SignedData as CMSSignedData
@@ -28,16 +31,22 @@ from winsign.asn1 import (
 )
 from winsign.pefile import calc_authenticode_digest, calc_checksum, pefile
 
+#: Mapping of (issuer, serial number) to certificate
+CertsBySerial: TypeAlias = dict[tuple[x509.Name, int], x509.Certificate]
+
+#: Result of a single verification check: (passed, message)
+CheckResult: TypeAlias = tuple[bool, str]
+
 
 class VerifyStatus:
     """Object to represent signature verification status."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Create a new VerifyStatus object."""
         self.result = True
-        self.results = []
+        self.results: list[tuple[str, bool, str]] = []
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         """Evaluate this object as a boolean.
 
         Evaluates as True if all checks have passed
@@ -46,19 +55,19 @@ class VerifyStatus:
         """
         return self.result
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return a string representation of the verification status."""
         failing_results = [r for r in self.results if not r[1]]
         return f"<VerifyStatus {self.result}: {failing_results}>"
 
-    def add_result(self, name, value, message):
+    def add_result(self, name: str, value: bool, message: str) -> None:
         """Add a new result to the verificatoin status."""
         self.results.append((name, value, message))
         if not value:
             self.result = False
 
 
-def strip_pkcs1_padding(b):
+def strip_pkcs1_padding(b: bytes) -> bytes:
     """Removes PKCS1 padding from a byte string.
 
     e.g. 00 01 FF FF FF FF 00 12 34 -> 12 34
@@ -77,7 +86,9 @@ def strip_pkcs1_padding(b):
     return b[i + 1 :]
 
 
-def verify_signer_info(signer_info, x509_certs_by_serial):
+def verify_signer_info(
+    signer_info: Any, x509_certs_by_serial: CertsBySerial
+) -> CheckResult:
     """Verifies a SignerInfo object from a signature."""
     # Convert into the type of SignerInfo (RFC2315) we support
     signer_info = der_decode(der_encode(signer_info), SignerInfo())[0]
@@ -122,7 +133,7 @@ def verify_signer_info(signer_info, x509_certs_by_serial):
         return False, f"{x509_cert.subject}: BAD"
 
 
-def verify_pefile_checksum(f, pe):
+def verify_pefile_checksum(f: BinaryIO, pe: Any) -> CheckResult:
     """Verifies the PE file checksum."""
     cur_checksum = pe.optional_header.checksum
     new_checksum = calc_checksum(f, pe.optional_header.checksum_offset)
@@ -132,7 +143,7 @@ def verify_pefile_checksum(f, pe):
         return False, f"Checksums differ: {cur_checksum} != {new_checksum}"
 
 
-def asn1_name_to_cryptography_name(asn1_name):
+def asn1_name_to_cryptography_name(asn1_name: Iterable[Any]) -> x509.Name:
     """Convert an ASN1 name to a x509 name."""
     attributes = []
     for rdn in asn1_name:
@@ -142,10 +153,10 @@ def asn1_name_to_cryptography_name(asn1_name):
     return x509.Name(attributes)
 
 
-def get_x509_certificates(pe):
+def get_x509_certificates(pe: Any) -> CertsBySerial:
     """Returns a mapping of (issuer, serial) to x509 certificates."""
     certificates = pe.certificates
-    x509_certs_by_serial = {}
+    x509_certs_by_serial: CertsBySerial = {}
     for pe_cert in certificates:
         content_info, _ = der_decode(pe_cert.data, ContentInfo())
         signed_data, _ = der_decode(content_info["content"], SignedData())
@@ -157,19 +168,23 @@ def get_x509_certificates(pe):
     return x509_certs_by_serial
 
 
-def get_attribute(attributes, type_):
+def get_attribute(attributes: Iterable[Any], type_: univ.ObjectIdentifier) -> Any:
     """Return the first attribute with the given type from a sequence of attributes."""
     for a in attributes:
         if a["type"] == type_:
             return a["values"]
+    return None
 
 
-CRYPTO_DIGEST_BY_OID = {id_sha1: hashes.SHA1(), id_sha256: hashes.SHA256()}
+CRYPTO_DIGEST_BY_OID: dict[univ.ObjectIdentifier, hashes.HashAlgorithm] = {
+    id_sha1: hashes.SHA1(),
+    id_sha256: hashes.SHA256(),
+}
 
 DIGEST_NAME_BY_OID = {id_sha1: "sha1", id_sha256: "sha256"}
 
 
-def verify_pefile_signature(f, pe):
+def verify_pefile_signature(f: BinaryIO, pe: Any) -> CheckResult:
     """Verifies that the signature in this PE file is valid."""
     # TODO: Check that the message being signed refers to something.
     # e.g. the authenticatedAttributes' digest is our hash
@@ -204,7 +219,7 @@ def verify_pefile_signature(f, pe):
             if info_digest != spc_digest:
                 passed = False
                 messages.append(
-                    f"Wrong digest: {hexlify(info_digest)} != {hexlify(spc_digest)}"
+                    f"Wrong digest: {hexlify(info_digest)!r} != {hexlify(spc_digest)!r}"
                 )
                 continue
             t_passed, message = verify_signer_info(info, x509_certs_by_serial)
@@ -214,7 +229,7 @@ def verify_pefile_signature(f, pe):
     return passed, "\n".join(messages)
 
 
-def verify_pefile_digest(f, pe):
+def verify_pefile_digest(f: BinaryIO, pe: Any) -> CheckResult:
     """Verifies that the authenticode digest in this PE file is valid."""
     certificates = pe.certificates
     if not certificates:
@@ -234,13 +249,15 @@ def verify_pefile_digest(f, pe):
         if file_digest != a_digest:
             return (
                 False,
-                f"authenticode digests don't match: {hexlify(file_digest)} != {hexlify(a_digest)}",
+                f"authenticode digests don't match: {hexlify(file_digest)!r} != {hexlify(a_digest)!r}",
             )
 
     return True, "authenticode digests match"
 
 
-def verify_signed_data(signed_data, x509_certs_by_serial):
+def verify_signed_data(
+    signed_data: Any, x509_certs_by_serial: CertsBySerial
+) -> CheckResult:
     """Verify a SignedData object."""
     # TODO: Handle v1, v3 separately
     # TODO: Use this function everywhere applicable
@@ -258,7 +275,7 @@ def verify_signed_data(signed_data, x509_certs_by_serial):
     return passed, "\n".join(messages)
 
 
-def verify_pefile_rfc3161_timestamp(f, pe):
+def verify_pefile_rfc3161_timestamp(f: BinaryIO, pe: Any) -> CheckResult:
     """Verifies that the timestamp in this PE file is valid."""
     certificates = pe.certificates
     if not certificates:
@@ -297,7 +314,7 @@ def verify_pefile_rfc3161_timestamp(f, pe):
                     if message_digest != signature_digest:
                         passed = False
                         messages.append(
-                            f"counter signature is over the wrong data (hash: {hexlify(signature_digest)})"
+                            f"counter signature is over the wrong data (hash: {hexlify(signature_digest)!r})"
                         )
                     t_passed, message = verify_signed_data(
                         counter_sig, x509_certs_by_serial
@@ -308,7 +325,7 @@ def verify_pefile_rfc3161_timestamp(f, pe):
     return passed, "\n".join(messages)
 
 
-def verify_pefile_old_timestamp(f, pe):
+def verify_pefile_old_timestamp(f: BinaryIO, pe: Any) -> CheckResult:
     """Verifies that the timestamp in this PE file is valid."""
     certificates = pe.certificates
     if not certificates:
@@ -342,7 +359,7 @@ def verify_pefile_old_timestamp(f, pe):
                     if counter_sig_digest != signature_digest:
                         passed = False
                         messages.append(
-                            f"counter signature is over the wrong data (hash: {hexlify(signature_digest)})"
+                            f"counter signature is over the wrong data (hash: {hexlify(signature_digest)!r})"
                         )
                     # Check that the timestamp signature itself is valid
                     t_passed, message = verify_signer_info(
@@ -354,7 +371,7 @@ def verify_pefile_old_timestamp(f, pe):
     return passed, "\n".join(messages)
 
 
-def verify_pefile(f):
+def verify_pefile(f: BinaryIO) -> VerifyStatus:
     """Verifies the given pefile.
 
     Arguments:

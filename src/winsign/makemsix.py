@@ -5,8 +5,11 @@ import logging
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from zipfile import ZipFile
+
+from winsign._types import StrPath
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +68,7 @@ MRYEFIt1WHEbIP7pBy+MiKioTSFLSm3BMC0wITAJBgUrDgMCGgUABBTmRPEtUUjd
 """
 
 
-def makemsix(args, log_errors=True):
+def makemsix(args: Sequence[StrPath], log_errors: bool = True) -> None:
     """Run a command using `makemsix`.
 
     Example:
@@ -83,7 +86,7 @@ def makemsix(args, log_errors=True):
                  via log.error
 
     """
-    cmd = ["makemsix"] + list(args)
+    cmd: list[StrPath] = ["makemsix", *args]
     log.debug("running: %s", cmd)
     p = subprocess.run(
         cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, encoding="utf8"
@@ -96,7 +99,7 @@ def makemsix(args, log_errors=True):
         raise OSError("makemsix failed")
 
 
-def run_sign_command(infile, outfile, pfxfile):
+def run_sign_command(infile: StrPath, outfile: StrPath, pfxfile: StrPath) -> None:
     """Sign a file using makemsix.
 
     Args:
@@ -117,7 +120,7 @@ def run_sign_command(infile, outfile, pfxfile):
     makemsix(cmd)
 
 
-def get_signature(infile):
+def get_signature(infile: StrPath) -> bytes:
     """Extract a signature from a file.
 
     Args:
@@ -137,7 +140,7 @@ def get_signature(infile):
     return pkcx[4:]
 
 
-def dummy_sign(infile, outfile):
+def dummy_sign(infile: StrPath, outfile: StrPath) -> bytes:
     """Sign a file using a dummy key.
 
     This is useful to get the signature structure and the digest, which
@@ -152,8 +155,8 @@ def dummy_sign(infile, outfile):
         bytes of the dummy PKCS#7 signature
 
     """
-    with tempfile.TemporaryDirectory() as d:
-        d = Path(d)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        d = Path(tmpdir)
         cert_file = d / "cert.pfx"
         cert_file.write_bytes(base64.b64decode(DUMMY_KEY))
         run_sign_command(infile, outfile, cert_file)
@@ -161,7 +164,7 @@ def dummy_sign(infile, outfile):
     return get_signature(outfile)
 
 
-def attach_signature(infile, outfile, sig):
+def attach_signature(infile: StrPath, outfile: StrPath, sig: bytes) -> None:
     """Writes a new signature into an already signed file.
 
     Args:
@@ -178,8 +181,8 @@ def attach_signature(infile, outfile, sig):
     except shutil.SameFileError:
         pass
 
-    with tempfile.TemporaryDirectory() as d:
-        d = Path(d)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        d = Path(tmpdir)
         pkcx_file = d / "AppxSignature.p7x"
         pkcx_file.write_bytes(b"PKCX" + sig)
 
@@ -188,7 +191,7 @@ def attach_signature(infile, outfile, sig):
         makemsix(cmd)
 
 
-def is_msixfile(filename):
+def is_msixfile(filename: StrPath) -> bool:
     """Determine if a file is likely MSIX/Appx.
 
     This simply checks that the file is a Zip and contains AppxManifest.xml.

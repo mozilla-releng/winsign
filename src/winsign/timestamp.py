@@ -41,7 +41,9 @@ class OldTimeStampReq(univ.Sequence):
     )
 
 
-async def get_rfc3161_timestamp(digest_algo, message, timestamp_url=None):
+async def get_rfc3161_timestamp(
+    digest_algo: str, message: bytes, timestamp_url: str | None = None
+) -> bytes:
     """Retrieve an RFC3161 timestamp countersignature.
 
     Args:
@@ -77,10 +79,13 @@ async def get_rfc3161_timestamp(digest_algo, message, timestamp_url=None):
         if ts["status"]["status"] != 0:
             raise IOError("Failed to get timestamp: {}".format(ts["status"]))
 
-        return der_encode(ts["timeStampToken"])
+        token: bytes = der_encode(ts["timeStampToken"])
+        return token
 
 
-async def get_old_timestamp(signature, timestamp_url=None):
+async def get_old_timestamp(
+    signature: bytes, timestamp_url: str | None = None
+) -> SignedData:
     """Retrieve an old style timestamp countersignature.
 
     Args:
@@ -113,7 +118,9 @@ async def get_old_timestamp(signature, timestamp_url=None):
         return ts
 
 
-async def add_rfc3161_timestamp(sig, digest_algo, timestamp_url=None):
+async def add_rfc3161_timestamp(
+    sig: SignedData, digest_algo: str, timestamp_url: str | None = None
+) -> SignedData:
     """Adds an RFC3161 timestamp to a SignedData signature.
 
     Arguments:
@@ -136,7 +143,9 @@ async def add_rfc3161_timestamp(sig, digest_algo, timestamp_url=None):
     return sig
 
 
-async def add_old_timestamp(sig, timestamp_url=None):
+async def add_old_timestamp(
+    sig: SignedData, timestamp_url: str | None = None
+) -> SignedData:
     """Adds an old style timestamp to a SignedData signature.
 
     Arguments:

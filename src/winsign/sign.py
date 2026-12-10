@@ -5,24 +5,23 @@ import logging
 from binascii import hexlify
 from pathlib import Path
 
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import rsa
+from pyasn1.codec.der.decoder import decode as der_decode
+from pyasn1.codec.der.encoder import encode as der_encode
+from pyasn1_modules.rfc2315 import ContentInfo, SignedData
+
 import winsign.makemsix
 import winsign.timestamp
-from winsign.asn1 import (
-    ContentInfo,
-    SignedData,
-    der_decode,
-    der_encode,
-    get_signeddata,
-    id_signedData,
-    resign,
-)
+from winsign._types import Signer, StrPath
+from winsign.asn1 import get_signeddata, id_signedData, resign
 from winsign.crypto import load_pem_certs, sign_signer_digest
 from winsign.osslsigncode import get_dummy_signature, write_signature
 
 log = logging.getLogger(__name__)
 
 
-def key_signer(priv_key):
+def key_signer(priv_key: rsa.RSAPrivateKey) -> Signer:
     """Create a signer function that signs with a private key.
 
     Args:
@@ -36,7 +35,7 @@ def key_signer(priv_key):
     """
     # noqa:D202
 
-    async def signer(digest, digest_algo):
+    async def signer(digest: bytes, digest_algo: str) -> bytes:
         log.debug(
             "signing %s with %s",
             hexlify(digest),
@@ -48,19 +47,19 @@ def key_signer(priv_key):
 
 
 async def sign_file(
-    infile,
-    outfile,
-    digest_algo,
-    certs,
-    signer,
-    cafile=None,
-    timestampfile=None,
-    url=None,
-    comment=None,
-    crosscert=None,
-    timestamp_style=None,
-    timestamp_url=None,
-):
+    infile: StrPath,
+    outfile: StrPath,
+    digest_algo: str,
+    certs: list[x509.Certificate],
+    signer: Signer,
+    cafile: StrPath | None = None,
+    timestampfile: StrPath | None = None,
+    url: str | None = None,
+    comment: str | None = None,
+    crosscert: StrPath | None = None,
+    timestamp_style: str | None = None,
+    timestamp_url: str | None = None,
+) -> bool:
     """Sign a PE or MSI file.
 
     Args:
@@ -98,6 +97,7 @@ async def sign_file(
         )
         return False
 
+    wrap_sig = False
     try:
         log.debug("Generating dummy signature")
         if is_msix:
@@ -113,11 +113,10 @@ async def sign_file(
 
     try:
         log.debug("Re-signing with real keys")
-        old_sig = get_signeddata(old_sig)
+        old_signeddata = get_signeddata(old_sig)
         if crosscert:
-            crosscert = Path(crosscert)
-            certs.extend(load_pem_certs(crosscert.read_bytes()))
-        newsig = await resign(old_sig, certs, signer)
+            certs.extend(load_pem_certs(Path(crosscert).read_bytes()))
+        newsig = await resign(old_signeddata, certs, signer)
     except Exception:
         log.error("Couldn't re-sign")
         log.debug("Exception:", exc_info=True)
@@ -147,6 +146,7 @@ async def sign_file(
         if is_msix:
             winsign.makemsix.attach_signature(outfile, outfile, newsig)
         else:
+            assert cafile is not None  # checked above
             write_signature(
                 infile, outfile, newsig, certs, cafile, timestampfile, wrap_sig
             )

@@ -7,6 +7,7 @@ import sys
 import tempfile
 from argparse import ArgumentParser
 from pathlib import Path
+from typing import BinaryIO
 
 from winsign.crypto import load_pem_certs, load_private_key
 from winsign.sign import key_signer, sign_file
@@ -14,7 +15,7 @@ from winsign.sign import key_signer, sign_file
 log = logging.getLogger(__name__)
 
 
-def _copy_stream(instream, outstream):
+def _copy_stream(instream: BinaryIO, outstream: BinaryIO) -> None:
     while True:
         block = instream.read(1024**2)
         if not block:
@@ -22,7 +23,7 @@ def _copy_stream(instream, outstream):
         outstream.write(block)
 
 
-def build_parser():
+def build_parser() -> ArgumentParser:
     """Create our CLI ArgumentParser."""
     parser = ArgumentParser()
     parser.add_argument("infile", help="unsigned file to sign")
@@ -65,7 +66,7 @@ def build_parser():
     return parser
 
 
-async def async_main(argv=None):
+async def async_main(argv: list[str] | None = None) -> int:
     """Main CLI entry point for signing (async)."""
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -81,21 +82,20 @@ async def async_main(argv=None):
     if not args.outfile:
         args.outfile = args.infile
 
-    certs = []
     certs_data = open(args.certs, "rb").read()
     certs = load_pem_certs(certs_data)
     priv_key = load_private_key(open(args.priv_key, "rb").read())
 
     signer = key_signer(priv_key)
 
-    with tempfile.TemporaryDirectory() as d:
-        d = Path(d)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        d = Path(tmpdir)
         if args.infile == "-":
-            args.infile = d / "unsigned"
-            with args.infile.open("wb") as f:
+            infile = d / "unsigned"
+            with infile.open("wb") as f:
                 _copy_stream(sys.stdin.buffer, f)
         else:
-            args.infile = Path(args.infile)
+            infile = Path(args.infile)
 
         if args.outfile == "-":
             outfile = d / "signed"
@@ -103,7 +103,7 @@ async def async_main(argv=None):
             outfile = Path(args.outfile)
 
         r = await sign_file(
-            args.infile,
+            infile,
             outfile,
             args.digest_algo,
             certs,
@@ -125,7 +125,9 @@ async def async_main(argv=None):
         return 0
 
 
-def main(argv=None, loop=None):
+def main(
+    argv: list[str] | None = None, loop: asyncio.AbstractEventLoop | None = None
+) -> int:
     """Main CLI entry point for signing (sync)."""
     loop = loop or asyncio.new_event_loop()
     return loop.run_until_complete(async_main(argv))

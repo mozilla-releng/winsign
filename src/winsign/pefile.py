@@ -11,6 +11,7 @@ with a specific focus on the parts of the format required for signing.
 """
 
 import hashlib
+from typing import Any, BinaryIO
 
 from construct import (
     Array,
@@ -29,8 +30,12 @@ from construct import (
     Tell,
     this,
 )
+from cryptography import x509
+from pyasn1.codec.der.encoder import encode as der_encode
+from pyasn1.type import useful
 
-from winsign.asn1 import der_encode, make_authenticode_signeddata
+from winsign._types import Signer, StrPath
+from winsign.asn1 import make_authenticode_signeddata
 
 dos_stub = Struct("magic" / Const(b"MZ"), "pe_offset" / Pointer(0x3C, Int16ul))
 
@@ -93,7 +98,7 @@ pefile = Struct(
 )
 
 
-def is_pefile(filename):
+def is_pefile(filename: StrPath) -> bool:
     """Determine if a file is a PE file or not.
 
     Args:
@@ -111,7 +116,7 @@ def is_pefile(filename):
         return False
 
 
-def is_signed(filename):
+def is_signed(filename: StrPath) -> bool:
     """Determine if a PE file is signed or not.
 
     This does not verify the signatures, it merely returns whether a file
@@ -136,7 +141,7 @@ def is_signed(filename):
 
 
 # TODO: This is slow in Python
-def calc_authenticode_digest(f, alg="sha256"):
+def calc_authenticode_digest(f: BinaryIO, alg: str = "sha256") -> bytes:
     """Calculate the authenticode digest for file.
 
     Args:
@@ -185,7 +190,7 @@ def calc_authenticode_digest(f, alg="sha256"):
     return h.digest()
 
 
-def calc_checksum(f, checksum_offset):
+def calc_checksum(f: BinaryIO, checksum_offset: int) -> int:
     """Calculate the PE file checksum.
 
     Args:
@@ -201,13 +206,13 @@ def calc_checksum(f, checksum_offset):
     f.seek(0)
 
     while True:
-        data = f.read(1024**2)
-        if not data:
+        block = f.read(1024**2)
+        if not block:
             break
-        if len(data) % 2 == 1:
-            data = bytearray(data[:-1])
+        if len(block) % 2 == 1:
+            data = bytearray(block[:-1])
         else:
-            data = bytearray(data)
+            data = bytearray(block)
         for i in range(0, len(data), 2):
             if size == checksum_offset or size == checksum_offset + 2:
                 val = 0
@@ -223,7 +228,7 @@ def calc_checksum(f, checksum_offset):
     return checksum
 
 
-def get_certificates(f):
+def get_certificates(f: BinaryIO) -> list[Any] | None:
     """Return the set of certificates in the PE file.
 
     Args:
@@ -234,10 +239,11 @@ def get_certificates(f):
 
     """
     pe = pefile.parse_stream(f)
-    return pe.certificates
+    certificates: list[Any] | None = pe.certificates
+    return certificates
 
 
-def add_signature(infile, outfile, signature):
+def add_signature(infile: BinaryIO, outfile: BinaryIO, signature: bytes) -> None:
     """Add a signature to a PE file."""
     # First copy infile to outfile
     infile.seek(0)
@@ -294,25 +300,25 @@ def add_signature(infile, outfile, signature):
 
 
 async def sign_file(
-    infile,
-    outfile,
-    digest_algo,
-    certs,
-    signer,
-    url=None,
-    comment=None,
-    crosscert=None,
-    timestamp_style=None,
-    timestamp_url=None,
-    authenticode_timestamp=None,
-):
+    infile: BinaryIO,
+    outfile: BinaryIO,
+    digest_algo: str,
+    certs: x509.Certificate,
+    signer: Signer,
+    url: str | None = None,
+    comment: str | None = None,
+    crosscert: StrPath | None = None,
+    timestamp_style: str | None = None,
+    timestamp_url: str | None = None,
+    authenticode_timestamp: useful.UTCTime | None = None,
+) -> bool:
     """Sign a file."""
     authenticode_digest = calc_authenticode_digest(infile, digest_algo)
 
     # TODO: Support crosscert
     # TODO: timestamp counter sigs
 
-    sig = await make_authenticode_signeddata(
+    ci = await make_authenticode_signeddata(
         certs,
         signer,
         authenticode_digest,
@@ -322,7 +328,7 @@ async def sign_file(
         url,
     )
 
-    sig = der_encode(sig)
+    sig = der_encode(ci)
 
     add_signature(infile, outfile, sig)
 
