@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
 from pyasn1.type import char, namedtype, namedval, tag, univ, useful
+from pyasn1_modules import rfc4055, rfc5652
 from pyasn1_modules.rfc2315 import (
     Attribute,
     Certificate,
@@ -21,17 +22,19 @@ from pyasn1_modules.rfc2315 import (
 
 log = logging.getLogger(__name__)
 
-id_contentType = univ.ObjectIdentifier("1.2.840.113549.1.9.3")
-id_counterSignature = univ.ObjectIdentifier("1.2.840.113549.1.9.6")
+id_contentType = rfc5652.id_contentType
+id_counterSignature = rfc5652.id_countersignature
+id_messageDigest = rfc5652.id_messageDigest
+id_rsaEncryption = rfc4055.rsaEncryption
+id_sha1 = rfc4055.id_sha1
+id_sha256 = rfc4055.id_sha256
+id_sha384 = rfc4055.id_sha384
+id_sha512 = rfc4055.id_sha512
+id_signedData = rfc5652.id_signedData
+id_signingTime = rfc5652.id_signingTime
+
+# Microsoft OIDs used in Authenticode
 id_individualCodeSigning = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.21")
-id_messageDigest = univ.ObjectIdentifier("1.2.840.113549.1.9.4")
-id_rsaEncryption = univ.ObjectIdentifier("1.2.840.113549.1.1.1")
-id_sha1 = univ.ObjectIdentifier("1.3.14.3.2.26")
-id_sha256 = univ.ObjectIdentifier("2.16.840.1.101.3.4.2.1")
-id_sha384 = univ.ObjectIdentifier("2.16.840.1.101.3.4.2.2")
-id_sha512 = univ.ObjectIdentifier("2.16.840.1.101.3.4.2.3")
-id_signedData = univ.ObjectIdentifier("1.2.840.113549.1.7.2")
-id_signingTime = univ.ObjectIdentifier("1.2.840.113549.1.9.5")
 id_spcIndirectDataContext = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.4")
 id_spcSpOpusInfo = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.12")
 id_spcStatementType = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.11")
