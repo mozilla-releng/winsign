@@ -3,6 +3,7 @@
 
 import asyncio
 import logging
+import shutil
 import sys
 import tempfile
 from argparse import ArgumentParser
@@ -107,10 +108,9 @@ async def async_main(argv=None):
         else:
             args.infile = Path(args.infile)
 
-        if args.outfile == "-":
-            outfile = d / "signed"
-        else:
-            outfile = Path(args.outfile)
+        # osslsigncode refuses to overwrite existing files, so sign into the
+        # temporary directory and copy the result to its destination after
+        outfile = d / ("signed" + args.infile.suffix)
 
         r = await sign_file(
             args.infile,
@@ -133,6 +133,8 @@ async def async_main(argv=None):
         if args.outfile == "-":
             with outfile.open("rb") as f:
                 _copy_stream(f, sys.stdout.buffer)
+        else:
+            shutil.copyfile(outfile, args.outfile)
 
         return 0
 

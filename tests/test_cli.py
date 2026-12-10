@@ -42,6 +42,17 @@ def test_sign(filename, cafile, tmp_path, signing_keys):
     assert _verify(signed)
 
 
+def test_sign_in_place(tmp_path, signing_keys):
+    """The CLI signs files in place if no output file is given."""
+    target = tmp_path / "file.exe"
+    shutil.copyfile(DATA_DIR / "unsigned.exe", target)
+    argv = ["--key", str(signing_keys[0]), "--certs", str(signing_keys[1])]
+    argv += ["-d", "sha256", str(target)]
+
+    assert main(argv) == 0
+    assert _verify(target)
+
+
 def test_sign_stdin_stdout(tmp_path, signing_keys):
     """The CLI reads from stdin and writes to stdout given "-"."""
     signed = tmp_path / "signed.exe"
