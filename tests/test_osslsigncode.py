@@ -6,10 +6,24 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from common import DATA_DIR, TEST_MSI_FILES, TEST_PE_FILES, use_fixed_signing_time
+from common import (
+    DATA_DIR,
+    TEST_MSI_FILES,
+    TEST_PE_FILES,
+    use_dummy_signature,
+    use_fixed_signing_time,
+)
+from pyasn1.codec.der.decoder import decode as der_decode
+from pyasn1_modules.rfc2315 import ContentInfo
+from pyasn1_modules.rfc3161 import TSTInfo
+from pyasn1_modules.rfc3852 import SignedData as CMSSignedData
 
 import winsign.osslsigncode
-from winsign.asn1 import get_signatures_from_certificates, id_timestampSignature
+from winsign.asn1 import (
+    DIGEST_OID_BY_NAME,
+    get_signatures_from_certificates,
+    id_timestampSignature,
+)
 from winsign.crypto import load_pem_certs, load_private_key, sign_signer_digest
 from winsign.osslsigncode import is_signed
 from winsign.pefile import get_certificates, is_pefile
@@ -253,6 +267,60 @@ async def test_sign_optional_params(
             # verify_pefile isn't working with comments or test_url
             if not test_url and not comment:
                 assert verify_pefile(f)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("digest_algo", ["sha384", "sha512"])
+@use_fixed_signing_time
+async def test_sign_rfc3161_timestamp(digest_algo, tmp_path, signing_keys, httpserver):
+    """Verify that RFC 3161 timestamps match the signature.
+
+    The dummy signatures and timestamp server responses are recorded with
+    tests/data/record-timestamps.py.
+    """
+    signed_exe = tmp_path / "signed.exe"
+
+    priv_key = load_private_key(signing_keys[0].read_bytes())
+    certs = load_pem_certs(signing_keys[1].read_bytes())
+
+    async def signer(digest, digest_algo):
+        return sign_signer_digest(priv_key, digest_algo, digest)
+
+    httpserver.serve_content(
+        (DATA_DIR / f"unsigned-{digest_algo}-ts-rfc3161.dat").read_bytes()
+    )
+    dummy_sig = (DATA_DIR / f"unsigned-{digest_algo}-dummy-sig.der").read_bytes()
+    with use_dummy_signature(dummy_sig):
+        assert await sign_file(
+            DATA_DIR / "unsigned.exe",
+            signed_exe,
+            digest_algo,
+            certs,
+            signer,
+            signing_keys[1],
+            timestamp_style="rfc3161",
+            timestamp_url=httpserver.url,
+        )
+
+    with signed_exe.open("rb") as f:
+        status = verify_pefile(f)
+        assert status, status.results
+        f.seek(0)
+        sigs = get_signatures_from_certificates(get_certificates(f))
+    attrs = sigs[0]["signerInfos"][0]["unauthenticatedAttributes"]
+    assert [a["type"] for a in attrs] == [id_timestampSignature]
+
+    tst_info = _get_tst_info(attrs[0]["values"][0])
+    assert (
+        tst_info["messageImprint"]["hashAlgorithm"]["algorithm"]
+        == (DIGEST_OID_BY_NAME[digest_algo])
+    )
+
+
+def _get_tst_info(timestamp_token):
+    content_info = der_decode(timestamp_token, ContentInfo())[0]
+    signed_data = der_decode(content_info["content"], CMSSignedData())[0]
+    return der_decode(signed_data["encapContentInfo"]["eContent"], TSTInfo())[0]
 
 
 @pytest.mark.parametrize(
