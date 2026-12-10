@@ -4,7 +4,6 @@ import hashlib
 from binascii import hexlify
 
 import cryptography.exceptions
-import rsa
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.asymmetric import padding, utils
@@ -56,25 +55,6 @@ class VerifyStatus:
             self.result = False
 
 
-def strip_pkcs1_padding(b):
-    """Removes PKCS1 padding from a byte string.
-
-    e.g. 00 01 FF FF FF FF 00 12 34 -> 12 34
-
-    """
-    # Remove leading 00 01 FF .. .. FF 00 from a byte string
-    if not b.startswith(b"\x00\x01\xff"):
-        raise ValueError("wrong padding")
-
-    for i in range(2, len(b)):
-        if b[i] == 0:
-            break
-        if b[i] != 0xFF:
-            raise ValueError("wrong padding")
-
-    return b[i + 1 :]
-
-
 def verify_signer_info(signer_info, x509_certs_by_serial):
     """Verifies a SignerInfo object from a signature."""
     # Convert into the type of SignerInfo (RFC2315) we support
@@ -102,17 +82,15 @@ def verify_signer_info(signer_info, x509_certs_by_serial):
         return True, f"{x509_cert.subject}: OK"
     except cryptography.exceptions.InvalidSignature:
         # Failed to verify as a regular signature
-        # Try verifying as a bare encrypted digest with PKCS1 padding
-        rsa_numbers = pkey.public_numbers()
-        rsa_pub_key = rsa.PublicKey(rsa_numbers.n, rsa_numbers.e)
-        rsa_keylength = rsa.common.byte_size(rsa_pub_key.n)
-        rsa_encrypted = rsa.transform.bytes2int(signature)
-        rsa_decrypted = rsa.core.decrypt_int(
-            rsa_encrypted, rsa_pub_key.e, rsa_pub_key.n
-        )
-        rsa_clearsig = rsa.transform.int2bytes(rsa_decrypted, rsa_keylength)
-        rsa_clearsig = strip_pkcs1_padding(rsa_clearsig)
-        if rsa_clearsig == message:
+        # Try verifying as a bare encrypted digest with PKCS1 padding, i.e.
+        # without a DigestInfo structure around the digest
+        try:
+            recovered = pkey.recover_data_from_signature(
+                signature, padding.PKCS1v15(), None
+            )
+        except cryptography.exceptions.InvalidSignature:
+            recovered = None
+        if recovered == message:
             return True, f"{x509_cert.subject}: OK"
 
         return False, f"{x509_cert.subject}: BAD"
