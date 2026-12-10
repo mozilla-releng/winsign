@@ -4,7 +4,7 @@ import pytest
 from common import TEST_PE_FILES
 
 from winsign.crypto import load_pem_certs, load_private_key, sign_signer_digest
-from winsign.pefile import sign_file
+from winsign.pefile import pefile, sign_file
 from winsign.verify import verify_pefile
 
 
@@ -27,3 +27,8 @@ async def test_sign(test_file, digest_algo, tmp_path, signing_keys):
         assert await sign_file(infile, outfile, digest_algo, cert, signer)
 
         assert verify_pefile(outfile)
+
+        outfile.seek(0)
+        pe = pefile.parse_stream(outfile)
+        assert pe.optional_header.certtable_size % 8 == 0
+        assert all(c.size % 8 == 0 for c in pe.certificates)
