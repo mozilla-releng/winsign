@@ -4,6 +4,9 @@ task-priority: low
 
 taskgraph:
   cached-task-prefix: "releng.v2.winsign"
+  # Pull requests don't have the scopes to index cached tasks (e.g. new
+  # docker images)
+  cache-pull-requests: false
   repositories:
     winsign:
       name: "winsign"
