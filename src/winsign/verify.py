@@ -61,11 +61,10 @@ def verify_signer_info(signer_info, x509_certs_by_serial):
     signer_info = der_decode(der_encode(signer_info), SignerInfo())[0]
 
     # RFC 2315 (PKCSv7)
-    cert_serial = signer_info["issuerAndSerialNumber"]["serialNumber"]
-    issuer = asn1_name_to_cryptography_name(
-        signer_info["issuerAndSerialNumber"]["issuer"][""]
-    )
-    x509_cert = x509_certs_by_serial[issuer, cert_serial]
+    issuer_and_serial = signer_info["issuerAndSerialNumber"]
+    x509_cert = x509_certs_by_serial[
+        der_encode(issuer_and_serial["issuer"]), int(issuer_and_serial["serialNumber"])
+    ]
     pkey = x509_cert.public_key()
 
     signature = signer_info["encryptedDigest"].asOctets()
@@ -106,14 +105,12 @@ def verify_pefile_checksum(f, pe):
         return False, f"Checksums differ: {cur_checksum} != {new_checksum}"
 
 
-def asn1_name_to_cryptography_name(asn1_name):
-    """Convert an ASN1 name to a x509 name."""
-    attributes = []
-    for rdn in asn1_name:
-        oid = x509.ObjectIdentifier(str(rdn[0]["type"]))
-        val = str(der_decode(rdn[0]["value"])[0])
-        attributes.append(x509.NameAttribute(oid, val))
-    return x509.Name(attributes)
+def _cert_key(x509_cert):
+    """Return the key for x509_cert in x509_certs_by_serial.
+
+    That's the certificate's DER-encoded issuer name, and serial number.
+    """
+    return x509_cert.issuer.public_bytes(), x509_cert.serial_number
 
 
 def get_x509_certificates(pe):
@@ -126,7 +123,7 @@ def get_x509_certificates(pe):
         for cert in signed_data["certificates"]:
             cert = der_encode(cert["certificate"])
             x509_cert = x509.load_der_x509_certificate(cert, default_backend())
-            x509_certs_by_serial[x509_cert.issuer, x509_cert.serial_number] = x509_cert
+            x509_certs_by_serial[_cert_key(x509_cert)] = x509_cert
 
     return x509_certs_by_serial
 
@@ -218,7 +215,7 @@ def verify_signed_data(signed_data, x509_certs_by_serial):
     for cert in signed_data["certificates"]:
         cert = der_encode(cert["certificate"])
         x509_cert = x509.load_der_x509_certificate(cert, default_backend())
-        x509_certs_by_serial[x509_cert.issuer, x509_cert.serial_number] = x509_cert
+        x509_certs_by_serial[_cert_key(x509_cert)] = x509_cert
 
     for info in signed_data["signerInfos"]:
         i_passed, message = verify_signer_info(info, x509_certs_by_serial)
