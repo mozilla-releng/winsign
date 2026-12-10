@@ -3,8 +3,11 @@
 import hashlib
 import logging
 from binascii import hexlify
+from collections.abc import Iterable
 from datetime import datetime
+from typing import Any
 
+from cryptography import x509
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
 from pyasn1.type import char, namedtype, namedval, tag, univ, useful
@@ -18,6 +21,8 @@ from pyasn1_modules.rfc2315 import (
     SignerInfo,
     TBSCertificate,
 )
+
+from winsign._types import Signer
 
 log = logging.getLogger(__name__)
 
@@ -156,7 +161,7 @@ class SpcIndirectDataContent(univ.Sequence):
     )
 
 
-def calc_signerinfo_digest(signer_info, digest_algo):
+def calc_signerinfo_digest(signer_info: SignerInfo, digest_algo: str) -> bytes:
     """Calcuate the digest of authenticatedAttributes.
 
     Args:
@@ -176,7 +181,7 @@ def calc_signerinfo_digest(signer_info, digest_algo):
     return hashlib.new(digest_algo, auth_attrs_encoded).digest()
 
 
-def x509_to_pkcs7(cert):
+def x509_to_pkcs7(cert: x509.Certificate) -> Certificate:
     """Convert an x509 certificate to a PKCS7 TBSCertificate.
 
     Args:
@@ -197,7 +202,7 @@ def x509_to_pkcs7(cert):
     return retval
 
 
-def copy_signer_info(old_si, pkcs7_cert):
+def copy_signer_info(old_si: SignerInfo, pkcs7_cert: Certificate) -> SignerInfo:
     """Copy SignerInfo object, replacing the certificate information.
 
     Args:
@@ -221,14 +226,16 @@ def copy_signer_info(old_si, pkcs7_cert):
     return si
 
 
-def get_signeddata(s):
+def get_signeddata(s: bytes) -> SignedData:
     """Gets the SignedData from an encoded ContentInfo object."""
     ci = der_decode(s, ContentInfo())[0]
     sd = der_decode(ci["content"], SignedData())[0]
     return sd
 
 
-def get_signatures_from_certificates(certificates):
+def get_signatures_from_certificates(
+    certificates: Iterable[Any],
+) -> list[SignedData]:
     """Retrieve the signatures from a list of certificates."""
     retval = []
     for cert in certificates:
@@ -242,7 +249,9 @@ def get_signatures_from_certificates(certificates):
     return retval
 
 
-async def resign(old_sig, certs, signer):
+async def resign(
+    old_sig: SignedData, certs: list[x509.Certificate], signer: Signer
+) -> bytes:
     """Resigns an old signature with a new certificate.
 
     Replaces the encrypted signature digest in the given signature with new one
@@ -284,12 +293,12 @@ async def resign(old_sig, certs, signer):
     ci = ContentInfo()
     ci["contentType"] = id_signedData
     ci["content"] = new_sig
-    sig = der_encode(ci)
+    sig: bytes = der_encode(ci)
 
     return sig
 
 
-def der_header_length(encoded):
+def der_header_length(encoded: bytes) -> int:
     """Returns the length of the header of a DER encoded object.
 
     Arguments:
@@ -318,14 +327,14 @@ def der_header_length(encoded):
     return hlen
 
 
-def calc_spc_digest(encoded_content, digest_algo):
+def calc_spc_digest(encoded_content: bytes, digest_algo: str) -> bytes:
     """Calculate the digest of an encoded SPC object."""
     hlen = der_header_length(encoded_content)
     digest = hashlib.new(digest_algo, encoded_content[hlen:]).digest()
     return digest
 
 
-def make_spc(digest_algo, authenticode_digest):
+def make_spc(digest_algo: str, authenticode_digest: bytes) -> SpcIndirectDataContent:
     """Create a new SPC object."""
     spc = SpcIndirectDataContent()
     spc["data"]["type"] = univ.ObjectIdentifier("1.3.6.1.4.1.311.2.1.15")
@@ -337,8 +346,13 @@ def make_spc(digest_algo, authenticode_digest):
 
 
 def make_signer_info(
-    pkcs7_cert, digest_algo, timestamp, spc_digest, opus_info=None, opus_url=None
-):
+    pkcs7_cert: Certificate,
+    digest_algo: str,
+    timestamp: useful.UTCTime,
+    spc_digest: bytes,
+    opus_info: str | None = None,
+    opus_url: str | None = None,
+) -> SignerInfo:
     """Create a SignerInfo object representing an Authenticode signature."""
     signer_info = SignerInfo()
     signer_info["version"] = 1
@@ -377,14 +391,14 @@ def make_signer_info(
 
 
 async def make_authenticode_signeddata(
-    cert,
-    signer,
-    authenticode_digest,
-    digest_algo,
-    timestamp=None,
-    opus_info=None,
-    opus_url=None,
-):
+    cert: x509.Certificate,
+    signer: Signer,
+    authenticode_digest: bytes,
+    digest_algo: str,
+    timestamp: useful.UTCTime | None = None,
+    opus_info: str | None = None,
+    opus_url: str | None = None,
+) -> ContentInfo:
     """Creates a SignedData object containing the signature for a PE file.
 
     Arguments:

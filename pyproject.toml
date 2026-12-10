@@ -42,6 +42,10 @@ docs = [
 check = [
     "ruff",
 ]
+typing = [
+    "mypy",
+    "types-pyasn1",
+]
 coverage = [
     "coverage",
 ]
@@ -91,3 +95,21 @@ max-line-length = 200
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+strict = true
+warn_unreachable = true
+# types-pyasn1 leaves some methods (e.g. subtype) unannotated; this covers
+# calls on our own subclasses of pyasn1 types too.
+untyped_calls_exclude = [
+    "pyasn1",
+    "winsign.asn1.SpcLink",
+    "winsign.asn1.SpcString",
+]
+
+[[tool.mypy.overrides]]
+# These packages ship neither inline types nor stubs.
+module = ["construct", "construct.*", "pyasn1_modules", "pyasn1_modules.*"]
+ignore_missing_imports = true

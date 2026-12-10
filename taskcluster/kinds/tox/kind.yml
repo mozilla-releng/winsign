@@ -28,3 +28,11 @@ tasks:
             cwd: '{checkout}'
         worker:
             docker-image: {in-tree: tox-deb12}
+
+    typing:
+        description: type checking
+        run:
+            command: ['uvx', '--with', 'tox-uv', 'tox', '-e', 'typing']
+            cwd: '{checkout}'
+        worker:
+            docker-image: {in-tree: tox-deb12}

@@ -5,8 +5,12 @@ import os
 import struct
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
+from cryptography import x509
+
+from winsign._types import StrPath
 from winsign.pefile import certificate, is_pefile
 
 log = logging.getLogger(__name__)
@@ -63,7 +67,7 @@ Iq4ITEtYW5tfl1hf8AyEmz0=
 """
 
 
-def osslsigncode(args, log_errors=True):
+def osslsigncode(args: Sequence[StrPath], log_errors: bool = True) -> None:
     """Run a command using `osslsigncode`.
 
     Example:
@@ -81,7 +85,7 @@ def osslsigncode(args, log_errors=True):
                  via log.error
 
     """
-    cmd = ["osslsigncode"] + list(args)
+    cmd: list[StrPath] = ["osslsigncode", *args]
     log.debug("running: %s", cmd)
     p = subprocess.run(
         cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, encoding="utf8"
@@ -95,17 +99,17 @@ def osslsigncode(args, log_errors=True):
 
 
 def run_sign_command(
-    infile,
-    outfile,
-    cert,
-    key,
-    digest_algo,
-    url=None,
-    comment=None,
-    crosscert=None,
-    timestamp_style=None,
-    timestamp_url=None,
-):
+    infile: StrPath,
+    outfile: StrPath,
+    cert: StrPath,
+    key: StrPath,
+    digest_algo: str,
+    url: str | None = None,
+    comment: str | None = None,
+    crosscert: StrPath | None = None,
+    timestamp_style: str | None = None,
+    timestamp_url: str | None = None,
+) -> None:
     """Sign a file using osslsigncode.
 
     Args:
@@ -126,7 +130,7 @@ def run_sign_command(
         Same as `winsign.sign.osslsigncode`_
 
     """
-    cmd = [
+    cmd: list[StrPath] = [
         "sign",
         "-certs",
         cert,
@@ -145,15 +149,15 @@ def run_sign_command(
         cmd += ["-n", comment]
     if crosscert:
         cmd += ["-ac", crosscert]
-    if timestamp_style == "old":
-        cmd += ["-t", timestamp_url]
-    elif timestamp_style == "rfc3161":
-        cmd += ["-ts", timestamp_url]
+    if timestamp_style in ("old", "rfc3161"):
+        if timestamp_url is None:
+            raise ValueError("timestamp_url is required when timestamp_style is set")
+        cmd += ["-t" if timestamp_style == "old" else "-ts", timestamp_url]
 
     osslsigncode(cmd)
 
 
-def extract_signature(infile, sigfile):
+def extract_signature(infile: StrPath, sigfile: StrPath) -> None:
     """Extract a signature from a PE or MSI file.
 
     The signature is extracted as a DER encoded ASN.1 stucture.
@@ -170,7 +174,7 @@ def extract_signature(infile, sigfile):
     osslsigncode(cmd)
 
 
-def is_signed(filename):
+def is_signed(filename: StrPath) -> bool:
     """Determine if a file is signed or not.
 
     Args:
@@ -196,7 +200,13 @@ def is_signed(filename):
             return False
 
 
-def get_dummy_signature(infile, digest_algo, url=None, comment=None, crosscert=None):
+def get_dummy_signature(
+    infile: StrPath,
+    digest_algo: str,
+    url: str | None = None,
+    comment: str | None = None,
+    crosscert: StrPath | None = None,
+) -> tuple[bytes, bool]:
     """Sign a file using dummy keys.
 
     This is useful as a way to get the structure of a signature, without having
@@ -219,12 +229,11 @@ def get_dummy_signature(infile, digest_algo, url=None, comment=None, crosscert=N
 
 
     """
-    with tempfile.TemporaryDirectory() as d:
-        d = Path(d)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        d = Path(tmpdir)
         cert_file = d / "cert.pem"
         cert_file.write_text(DUMMY_KEY)
-        infile = Path(infile)
-        dest = d / ("signed1" + infile.suffix)
+        dest = d / ("signed1" + Path(infile).suffix)
         run_sign_command(
             infile,
             dest,
@@ -256,13 +265,22 @@ def get_dummy_signature(infile, digest_algo, url=None, comment=None, crosscert=N
             ):
                 # Old format: parse and extract the data field
                 pefile_cert = certificate.parse(sig_data)
-                return pefile_cert.data, True
+                data: bytes = pefile_cert.data
+                return data, True
 
         # New format (or MSI file): return raw signature data
         return sig_data, False
 
 
-def write_signature(infile, outfile, sig, certs, cafile, timestampfile, wrap_sig):
+def write_signature(
+    infile: StrPath,
+    outfile: StrPath,
+    sig: bytes,
+    certs: list[x509.Certificate],
+    cafile: StrPath,
+    timestampfile: StrPath | None,
+    wrap_sig: bool,
+) -> None:
     """Writes a signature into a file.
 
     Args:
@@ -284,31 +302,20 @@ def write_signature(infile, outfile, sig, certs, cafile, timestampfile, wrap_sig
         # Old format: wrap signature in WIN_CERTIFICATE structure
         padlen = (8 - len(sig) % 8) % 8
         sig += b"\x00" * padlen
-        cert = certificate.build(
+        cert: bytes = certificate.build(
             {"size": len(sig) + 8, "revision": "REV2", "certtype": "PKCS7", "data": sig}
         )
     else:
         # New format (or MSI): use raw PKCS7 data
         cert = sig
 
-    with tempfile.TemporaryDirectory() as d:
-        d = Path(d)
-        sigfile = d / "sigfile"
-        with open(sigfile, "wb") as sf:
-            sf.write(cert)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        sigfile = Path(tmpdir) / "sigfile"
+        sigfile.write_bytes(cert)
 
-        cmd = [
-            "attach-signature",
-            "-sigin",
-            sigfile,
-            "-CAfile",
-            cafile,
-            "-untrusted",
-            timestampfile,
-            "-in",
-            infile,
-            "-out",
-            outfile,
-        ]
+        cmd: list[StrPath] = ["attach-signature", "-sigin", sigfile, "-CAfile", cafile]
+        if timestampfile is not None:
+            cmd += ["-untrusted", timestampfile]
+        cmd += ["-in", infile, "-out", outfile]
 
         osslsigncode(cmd)
