@@ -274,20 +274,29 @@ def verify_pefile_rfc3161_timestamp(f, pe):
             # Check if there are any timestamps in unauthenticatedAttributes
             for a in info["unauthenticatedAttributes"]:
                 if a["type"] == id_timestampSignature:  # RFC3161 timestamps
-                    # Calculate the hash of our signature
-                    # TODO: don't hardcode the digest algorithm
-                    digest_algo = DIGEST_NAME_BY_OID[
-                        info["digestAlgorithm"]["algorithm"]
-                    ]
-                    signature_digest = hashlib.new(
-                        digest_algo, info["encryptedDigest"].asOctets()
-                    ).digest()
                     counter_sig = der_decode(a["values"][0], ContentInfo())[0]
                     counter_sig = der_decode(counter_sig["content"], CMSSignedData())[0]
 
                     tst_info = der_decode(
                         counter_sig["encapContentInfo"]["eContent"], TSTInfo()
                     )[0]
+                    # The timestamp's messageImprint is hashed with the
+                    # algorithm the TSA reports, which isn't necessarily the
+                    # one our signature uses.
+                    imprint_oid = tst_info["messageImprint"]["hashAlgorithm"][
+                        "algorithm"
+                    ]
+                    if imprint_oid not in DIGEST_NAME_BY_OID:
+                        passed = False
+                        messages.append(
+                            f"unsupported timestamp hash algorithm: {imprint_oid}"
+                        )
+                        continue
+                    # Calculate the hash of our signature
+                    signature_digest = hashlib.new(
+                        DIGEST_NAME_BY_OID[imprint_oid],
+                        info["encryptedDigest"].asOctets(),
+                    ).digest()
                     message_digest = tst_info["messageImprint"][
                         "hashedMessage"
                     ].asOctets()
@@ -381,7 +390,7 @@ def verify_pefile(f):
     retval.add_result("checksum", *verify_pefile_checksum(f, pe))
     retval.add_result("authenticode_digest", *verify_pefile_digest(f, pe))
     retval.add_result("signature", *verify_pefile_signature(f, pe))
-    retval.add_result("timestamp", *verify_pefile_rfc3161_timestamp(f, pe))
-    retval.add_result("timestamp", *verify_pefile_old_timestamp(f, pe))
+    retval.add_result("timestamp_rfc3161", *verify_pefile_rfc3161_timestamp(f, pe))
+    retval.add_result("timestamp_old", *verify_pefile_old_timestamp(f, pe))
 
     return retval
