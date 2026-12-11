@@ -2,7 +2,9 @@
 
 import pytest
 from aiohttp import web
+from common import make_response
 from pyasn1.codec.der.decoder import decode as der_decode
+from pyasn1_modules.rfc3161 import TimeStampResp
 from pyasn1_modules.rfc3852 import ContentInfo, id_signedData
 
 from winsign.timestamp import TimestampError, get_rfc3161_timestamp
@@ -21,10 +23,47 @@ async def test_get_rfc3161_timestamp(tsa, digest_algo):
 
 
 @pytest.mark.asyncio
+async def test_granted_with_mods(tsa):
+    """Status 1 (grantedWithMods) still carries a token and is accepted."""
+    tsa.handler = lambda req: make_response(req, status=1)
+    assert await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
+
+
+@pytest.mark.asyncio
+async def test_rejected(tsa):
+    """A rejection status is an error."""
+    tsa.handler = lambda req: make_response(req, status=2)
+    with pytest.raises(TimestampError, match="Failed to get timestamp"):
+        await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
+
+
+@pytest.mark.asyncio
+async def test_granted_without_token(tsa):
+    """A granted response that has no timestamp token is an error."""
+
+    def no_token(req):
+        resp = TimeStampResp()
+        resp["status"]["status"] = 0
+        return resp
+
+    tsa.handler = no_token
+    with pytest.raises(TimestampError, match="no timestamp token"):
+        await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
+
+
+@pytest.mark.asyncio
 async def test_http_error(tsa):
     """A non-200 HTTP response is an error."""
     tsa.handler = lambda req: web.Response(status=503, body=b"busy")
     with pytest.raises(TimestampError, match="HTTP status 503"):
+        await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
+
+
+@pytest.mark.asyncio
+async def test_garbage_response(tsa):
+    """An undecodable response is an error, not a pyasn1 exception."""
+    tsa.handler = lambda req: web.Response(body=b"<html>nope</html>")
+    with pytest.raises(TimestampError, match="Invalid timestamp response"):
         await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
 
 

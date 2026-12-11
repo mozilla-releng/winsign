@@ -52,24 +52,25 @@ def use_fixed_signing_time(f):
     return wrapper
 
 
-def make_response(req):
+def make_response(req, status=0):
     """Build a (not cryptographically signed) TimeStampResp for req."""
     resp = TimeStampResp()
-    resp["status"]["status"] = 0
-    tst = TSTInfo()
-    tst["version"] = 1
-    tst["policy"] = "1.2.3.4"
-    tst["messageImprint"] = req["messageImprint"]
-    tst["serialNumber"] = 1
-    tst["genTime"] = "20260101000000Z"
+    resp["status"]["status"] = status
+    if status in (0, 1):
+        tst = TSTInfo()
+        tst["version"] = 1
+        tst["policy"] = "1.2.3.4"
+        tst["messageImprint"] = req["messageImprint"]
+        tst["serialNumber"] = 1
+        tst["genTime"] = "20260101000000Z"
 
-    sd = SignedData()
-    sd["version"] = 3
-    sd["digestAlgorithms"].append(ASN_DIGEST_ALGO_MAP["sha256"])
-    sd["encapContentInfo"]["eContentType"] = id_ct_TSTInfo
-    sd["encapContentInfo"]["eContent"] = der_encode(tst)
-    ci = ContentInfo()
-    ci["contentType"] = id_signedData
-    ci["content"] = der_encode(sd)
-    resp["timeStampToken"] = ci
+        sd = SignedData()
+        sd["version"] = 3
+        sd["digestAlgorithms"].append(ASN_DIGEST_ALGO_MAP["sha256"])
+        sd["encapContentInfo"]["eContentType"] = id_ct_TSTInfo
+        sd["encapContentInfo"]["eContent"] = der_encode(tst)
+        ci = ContentInfo()
+        ci["contentType"] = id_signedData
+        ci["content"] = der_encode(sd)
+        resp["timeStampToken"] = ci
     return resp

@@ -7,13 +7,14 @@ import hashlib
 import aiohttp
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
+from pyasn1.error import PyAsn1Error
 from pyasn1.type import namedtype, tag, univ
 from pyasn1_modules.rfc2315 import (
     ContentInfo,
     ExtendedCertificateOrCertificate,
     SignedData,
 )
-from pyasn1_modules.rfc3161 import TimeStampReq, TimeStampResp
+from pyasn1_modules.rfc3161 import PKIStatus, TimeStampReq, TimeStampResp
 
 from winsign.asn1 import ASN_DIGEST_ALGO_MAP, id_counterSignature, id_timestampSignature
 
@@ -49,6 +50,13 @@ class TimestampError(IOError):
     """Raised when a timestamp can't be retrieved or the response is invalid."""
 
 
+# RFC 3161 PKIStatus values that mean a token was issued
+_PKI_STATUS_OK = (
+    PKIStatus.namedValues["granted"],
+    PKIStatus.namedValues["grantedWithMods"],
+)
+
+
 async def get_rfc3161_timestamp(
     digest_algo, message, timestamp_url=None, timeout=DEFAULT_TIMEOUT
 ):
@@ -66,7 +74,7 @@ async def get_rfc3161_timestamp(
         DER encoded timestamp token
 
     Raises:
-        TimestampError: if the request fails or the TSA doesn't grant a timestamp.
+        TimestampError: if the request fails or the response isn't a granted timestamp.
 
     """
     asn_digest_algo = ASN_DIGEST_ALGO_MAP[digest_algo]
@@ -95,9 +103,15 @@ async def get_rfc3161_timestamp(
     except (aiohttp.ClientError, asyncio.TimeoutError) as e:
         raise TimestampError(f"Failed to contact {url}: {e!r}") from e
 
-    ts, _ = der_decode(body, TimeStampResp())
-    if ts["status"]["status"] != 0:
+    try:
+        ts, _ = der_decode(body, TimeStampResp())
+    except PyAsn1Error as e:
+        raise TimestampError(f"Invalid timestamp response from {url}: {e}") from e
+
+    if int(ts["status"]["status"]) not in _PKI_STATUS_OK:
         raise TimestampError(f"Failed to get timestamp: {ts['status']}")
+    if not ts["timeStampToken"].isValue:
+        raise TimestampError(f"{url} returned no timestamp token")
 
     return der_encode(ts["timeStampToken"])
 
