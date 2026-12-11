@@ -52,6 +52,14 @@ def build_parser():
     )
     parser.add_argument("-t", dest="timestamp", choices=["old", "rfc3161"])
     parser.add_argument(
+        "--timestamp-url",
+        dest="timestamp_urls",
+        action="append",
+        help="timestamp server to use. may be given more than once with "
+        "-t rfc3161, in which case servers are tried in order until one works. "
+        "defaults to http://timestamp.digicert.com",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         dest="loglevel",
@@ -88,6 +96,12 @@ async def async_main(argv=None):
 
     signer = key_signer(priv_key)
 
+    timestamp_url = args.timestamp_urls
+    if timestamp_url and args.timestamp != "rfc3161":
+        if len(timestamp_url) > 1:
+            parser.error("multiple --timestamp-url values require -t rfc3161")
+        timestamp_url = timestamp_url[0]
+
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         if args.infile == "-":
@@ -111,6 +125,7 @@ async def async_main(argv=None):
             url=args.url,
             comment=args.comment,
             timestamp_style=args.timestamp,
+            timestamp_url=timestamp_url,
         )
 
         # TODO: Extra cross-cert
