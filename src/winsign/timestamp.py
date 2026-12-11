@@ -14,7 +14,8 @@ from pyasn1_modules.rfc2315 import (
     ExtendedCertificateOrCertificate,
     SignedData,
 )
-from pyasn1_modules.rfc3161 import PKIStatus, TimeStampReq, TimeStampResp
+from pyasn1_modules.rfc3161 import PKIStatus, TimeStampReq, TimeStampResp, TSTInfo
+from pyasn1_modules.rfc3852 import SignedData as CMSSignedData
 
 from winsign.asn1 import ASN_DIGEST_ALGO_MAP, id_counterSignature, id_timestampSignature
 
@@ -57,6 +58,21 @@ _PKI_STATUS_OK = (
 )
 
 
+def get_tst_info(token):
+    """Extract the TSTInfo from a timestamp token.
+
+    Args:
+        token (ContentInfo): the timeStampToken from a TimeStampResp
+
+    Returns:
+        TSTInfo
+
+    """
+    signed_data, _ = der_decode(token["content"], CMSSignedData())
+    tst_info, _ = der_decode(signed_data["encapContentInfo"]["eContent"], TSTInfo())
+    return tst_info
+
+
 async def get_rfc3161_timestamp(
     digest_algo, message, timestamp_url=None, timeout=DEFAULT_TIMEOUT
 ):
@@ -74,14 +90,16 @@ async def get_rfc3161_timestamp(
         DER encoded timestamp token
 
     Raises:
-        TimestampError: if the request fails or the response isn't a granted timestamp.
+        TimestampError: if the request fails or the response is not a valid
+                        timestamp for `message`.
 
     """
     asn_digest_algo = ASN_DIGEST_ALGO_MAP[digest_algo]
+    digest = hashlib.new(digest_algo, message).digest()
     req = TimeStampReq()
     req["version"] = 1
     req["messageImprint"]["hashAlgorithm"] = asn_digest_algo
-    req["messageImprint"]["hashedMessage"] = hashlib.new(digest_algo, message).digest()
+    req["messageImprint"]["hashedMessage"] = digest
     req["certReq"] = True
     encoded_req = der_encode(req)
 
@@ -112,6 +130,17 @@ async def get_rfc3161_timestamp(
         raise TimestampError(f"Failed to get timestamp: {ts['status']}")
     if not ts["timeStampToken"].isValue:
         raise TimestampError(f"{url} returned no timestamp token")
+
+    # Make sure the token is actually for the data we asked about
+    try:
+        imprint = get_tst_info(ts["timeStampToken"])["messageImprint"]
+    except PyAsn1Error as e:
+        raise TimestampError(f"Invalid timestamp token from {url}: {e}") from e
+    if (
+        imprint["hashAlgorithm"]["algorithm"] != asn_digest_algo["algorithm"]
+        or imprint["hashedMessage"].asOctets() != digest
+    ):
+        raise TimestampError(f"{url} returned a timestamp for the wrong data")
 
     return der_encode(ts["timeStampToken"])
 

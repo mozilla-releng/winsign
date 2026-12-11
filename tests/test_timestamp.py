@@ -1,5 +1,7 @@
 """Tests for RFC3161 timestamp retrieval."""
 
+import hashlib
+
 import pytest
 from aiohttp import web
 from common import make_response
@@ -7,6 +9,7 @@ from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1_modules.rfc3161 import TimeStampResp
 from pyasn1_modules.rfc3852 import ContentInfo, id_signedData
 
+from winsign.asn1 import ASN_DIGEST_ALGO_MAP
 from winsign.timestamp import TimestampError, get_rfc3161_timestamp
 
 MESSAGE = b"signature bytes"
@@ -64,6 +67,42 @@ async def test_garbage_response(tsa):
     """An undecodable response is an error, not a pyasn1 exception."""
     tsa.handler = lambda req: web.Response(body=b"<html>nope</html>")
     with pytest.raises(TimestampError, match="Invalid timestamp response"):
+        await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
+
+
+@pytest.mark.asyncio
+async def test_wrong_digest(tsa):
+    """A token for different data than we asked about is rejected."""
+    other = hashlib.sha256(b"something else").digest()
+    tsa.handler = lambda req: make_response(req, imprint_digest=other)
+    with pytest.raises(TimestampError, match="wrong data"):
+        await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
+
+
+@pytest.mark.asyncio
+async def test_wrong_algorithm(tsa):
+    """A token using a different hash algorithm than requested is rejected."""
+    tsa.handler = lambda req: make_response(
+        req,
+        imprint_algo=ASN_DIGEST_ALGO_MAP["sha1"],
+        imprint_digest=hashlib.sha1(MESSAGE).digest(),
+    )
+    with pytest.raises(TimestampError, match="wrong data"):
+        await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
+
+
+@pytest.mark.asyncio
+async def test_invalid_token(tsa):
+    """A token that can't be decoded is a TimestampError, not a pyasn1 error."""
+
+    def bad_token(req):
+        resp = make_response(req)
+        # An OCTET STRING where a SignedData should be
+        resp["timeStampToken"]["content"] = b"\x04\x01x"
+        return resp
+
+    tsa.handler = bad_token
+    with pytest.raises(TimestampError, match="Invalid timestamp token"):
         await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url)
 
 

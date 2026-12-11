@@ -5,6 +5,7 @@ from functools import wraps
 from pathlib import Path
 from unittest import mock
 
+from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1.codec.der.encoder import encode as der_encode
 from pyasn1_modules.rfc3161 import TimeStampResp, TSTInfo, id_ct_TSTInfo
 from pyasn1_modules.rfc3852 import ContentInfo, SignedData, id_signedData
@@ -52,7 +53,7 @@ def use_fixed_signing_time(f):
     return wrapper
 
 
-def make_response(req, status=0):
+def make_response(req, status=0, imprint_algo=None, imprint_digest=None):
     """Build a (not cryptographically signed) TimeStampResp for req."""
     resp = TimeStampResp()
     resp["status"]["status"] = status
@@ -60,7 +61,12 @@ def make_response(req, status=0):
         tst = TSTInfo()
         tst["version"] = 1
         tst["policy"] = "1.2.3.4"
-        tst["messageImprint"] = req["messageImprint"]
+        tst["messageImprint"]["hashAlgorithm"] = (
+            imprint_algo or req["messageImprint"]["hashAlgorithm"]
+        )
+        tst["messageImprint"]["hashedMessage"] = (
+            imprint_digest or req["messageImprint"]["hashedMessage"].asOctets()
+        )
         tst["serialNumber"] = 1
         tst["genTime"] = "20260101000000Z"
 
@@ -73,4 +79,20 @@ def make_response(req, status=0):
         ci["contentType"] = id_signedData
         ci["content"] = der_encode(sd)
         resp["timeStampToken"] = ci
+    return resp
+
+
+def retarget_response(canned, req):
+    """Make a canned TimeStampResp claim to be for the data in req.
+
+    The token's signature is no longer valid afterwards, which is fine for
+    tests that only care about the plumbing.
+    """
+    resp, _ = der_decode(canned, TimeStampResp())
+    token = resp["timeStampToken"]
+    sd, _ = der_decode(token["content"], SignedData())
+    tst, _ = der_decode(sd["encapContentInfo"]["eContent"], TSTInfo())
+    tst["messageImprint"] = req["messageImprint"]
+    sd["encapContentInfo"]["eContent"] = der_encode(tst)
+    token["content"] = der_encode(sd)
     return resp

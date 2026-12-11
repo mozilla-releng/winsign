@@ -4,7 +4,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from common import DATA_DIR, TEST_MSI_FILES, TEST_PE_FILES, use_fixed_signing_time
+from common import (
+    DATA_DIR,
+    TEST_MSI_FILES,
+    TEST_PE_FILES,
+    retarget_response,
+    use_fixed_signing_time,
+)
 
 from winsign.asn1 import get_signatures_from_certificates, id_timestampSignature
 from winsign.crypto import load_pem_certs, load_private_key, sign_signer_digest
@@ -191,8 +197,9 @@ async def test_sign_optional_params(
     tmp_path,
     signing_keys,
     httpserver,
+    tsa,
 ):
-    """Verify that we can sign with old style timestamps."""
+    """Verify that we can sign with old and rfc3161 style timestamps."""
     signed_exe = tmp_path / "signed.exe"
 
     priv_key = load_private_key(open(signing_keys[0], "rb").read())
@@ -203,9 +210,15 @@ async def test_sign_optional_params(
     async def signer(digest, digest_algo):
         return sign_signer_digest(priv_key, digest_algo, digest)
 
-    httpserver.serve_content(
-        (DATA_DIR / f"unsigned-{digest_algo}-ts-{ts_style}.dat").read_bytes()
-    )
+    canned = (DATA_DIR / f"unsigned-{digest_algo}-ts-{ts_style}.dat").read_bytes()
+    if ts_style == "old":
+        httpserver.serve_content(canned)
+        timestamp_url = httpserver.url
+    else:
+        # The canned token is for a different signature than we're making
+        # here, so adjust its messageImprint to match the request.
+        tsa.handler = lambda req: retarget_response(canned, req)
+        timestamp_url = tsa.url
     assert await sign_file(
         test_file,
         signed_exe,
@@ -219,7 +232,7 @@ async def test_sign_optional_params(
         timestamp_style=ts_style,
         # Comment this out to use a real timestamp server so that we can
         # capture a response
-        timestamp_url=httpserver.url,
+        timestamp_url=timestamp_url,
     )
 
     if is_pefile(test_file):
