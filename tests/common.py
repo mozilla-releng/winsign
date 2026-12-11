@@ -5,8 +5,12 @@ from functools import wraps
 from pathlib import Path
 from unittest import mock
 
+from pyasn1.codec.der.encoder import encode as der_encode
+from pyasn1_modules.rfc3161 import TimeStampResp, TSTInfo, id_ct_TSTInfo
+from pyasn1_modules.rfc3852 import ContentInfo, SignedData, id_signedData
+
 import winsign.asn1
-from winsign.asn1 import id_signingTime
+from winsign.asn1 import ASN_DIGEST_ALGO_MAP, id_signingTime
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 TEST_PE_FILES = list(DATA_DIR.glob("**/*.exe")) + list(DATA_DIR.glob("**/*.dll"))
@@ -46,3 +50,26 @@ def use_fixed_signing_time(f):
                 return f(*args, **kwargs)
 
     return wrapper
+
+
+def make_response(req):
+    """Build a (not cryptographically signed) TimeStampResp for req."""
+    resp = TimeStampResp()
+    resp["status"]["status"] = 0
+    tst = TSTInfo()
+    tst["version"] = 1
+    tst["policy"] = "1.2.3.4"
+    tst["messageImprint"] = req["messageImprint"]
+    tst["serialNumber"] = 1
+    tst["genTime"] = "20260101000000Z"
+
+    sd = SignedData()
+    sd["version"] = 3
+    sd["digestAlgorithms"].append(ASN_DIGEST_ALGO_MAP["sha256"])
+    sd["encapContentInfo"]["eContentType"] = id_ct_TSTInfo
+    sd["encapContentInfo"]["eContent"] = der_encode(tst)
+    ci = ContentInfo()
+    ci["contentType"] = id_signedData
+    ci["content"] = der_encode(sd)
+    resp["timeStampToken"] = ci
+    return resp

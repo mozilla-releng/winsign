@@ -1,5 +1,6 @@
 """Timestamp functions for windows signing."""
 
+import asyncio
 import base64
 import hashlib
 
@@ -15,6 +16,9 @@ from pyasn1_modules.rfc2315 import (
 from pyasn1_modules.rfc3161 import TimeStampReq, TimeStampResp
 
 from winsign.asn1 import ASN_DIGEST_ALGO_MAP, id_counterSignature, id_timestampSignature
+
+DEFAULT_TIMESTAMP_URL = "http://timestamp.digicert.com"
+DEFAULT_TIMEOUT = 30
 
 
 # For old style timestamps
@@ -41,7 +45,13 @@ class OldTimeStampReq(univ.Sequence):
     )
 
 
-async def get_rfc3161_timestamp(digest_algo, message, timestamp_url=None):
+class TimestampError(IOError):
+    """Raised when a timestamp can't be retrieved or the response is invalid."""
+
+
+async def get_rfc3161_timestamp(
+    digest_algo, message, timestamp_url=None, timeout=DEFAULT_TIMEOUT
+):
     """Retrieve an RFC3161 timestamp countersignature.
 
     Args:
@@ -50,9 +60,13 @@ async def get_rfc3161_timestamp(digest_algo, message, timestamp_url=None):
                        usally the encryptedDigest of our file's signerInfo section.
         timestamp_url (str): what service to use to fetch the timestamp countersignature from.
                              defaults to 'http://timestamp.digicert.com'.
+        timeout (float): total time in seconds to allow for the request.
 
     Returns:
         DER encoded timestamp token
+
+    Raises:
+        TimestampError: if the request fails or the TSA doesn't grant a timestamp.
 
     """
     asn_digest_algo = ASN_DIGEST_ALGO_MAP[digest_algo]
@@ -63,21 +77,29 @@ async def get_rfc3161_timestamp(digest_algo, message, timestamp_url=None):
     req["certReq"] = True
     encoded_req = der_encode(req)
 
-    url = timestamp_url or "http://timestamp.digicert.com"
+    url = timestamp_url or DEFAULT_TIMESTAMP_URL
 
-    async with aiohttp.request(
-        "POST",
-        url,
-        data=encoded_req,
-        headers={"Content-Type": "application/timestamp-query"},
-    ) as resp:
-        # Uncomment below to capture a real response
-        # open('new-ts.dat', 'wb').write(resp.content)
-        ts, _ = der_decode(await resp.read(), TimeStampResp())
-        if ts["status"]["status"] != 0:
-            raise IOError("Failed to get timestamp: {}".format(ts["status"]))
+    try:
+        async with aiohttp.request(
+            "POST",
+            url,
+            data=encoded_req,
+            headers={"Content-Type": "application/timestamp-query"},
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as resp:
+            # Uncomment below to capture a real response
+            # open('new-ts.dat', 'wb').write(resp.content)
+            if resp.status != 200:
+                raise TimestampError(f"{url} returned HTTP status {resp.status}")
+            body = await resp.read()
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        raise TimestampError(f"Failed to contact {url}: {e!r}") from e
 
-        return der_encode(ts["timeStampToken"])
+    ts, _ = der_decode(body, TimeStampResp())
+    if ts["status"]["status"] != 0:
+        raise TimestampError(f"Failed to get timestamp: {ts['status']}")
+
+    return der_encode(ts["timeStampToken"])
 
 
 async def get_old_timestamp(signature, timestamp_url=None):
