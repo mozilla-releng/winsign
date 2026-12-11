@@ -380,7 +380,7 @@ def verify_pefile(f):
     retval.add_result("checksum", *verify_pefile_checksum(f, pe))
     retval.add_result("authenticode_digest", *verify_pefile_digest(f, pe))
     retval.add_result("signature", *verify_pefile_signature(f, pe))
-    retval.add_result("timestamp", *verify_pefile_rfc3161_timestamp(f, pe))
-    retval.add_result("timestamp", *verify_pefile_old_timestamp(f, pe))
+    retval.add_result("timestamp_rfc3161", *verify_pefile_rfc3161_timestamp(f, pe))
+    retval.add_result("timestamp_old", *verify_pefile_old_timestamp(f, pe))
 
     return retval
