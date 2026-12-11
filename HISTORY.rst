@@ -1,6 +1,17 @@
 History
 =======
 
+Unreleased
+----------
+* rfc3161 timestamps: validate the TSA response (HTTP status, PKI status, and
+  that the token is for the data we sent), add a request timeout, and raise
+  ``winsign.timestamp.TimestampError`` on failure
+* rfc3161 timestamps: ``timestamp_url`` may be a list of servers, tried in
+  order until one succeeds
+* verify: use the hash algorithm from the timestamp token, and report rfc3161
+  and old timestamp results as ``timestamp_rfc3161`` and ``timestamp_old``
+* cli: add ``--timestamp-url``
+
 2.3.0 (2026-02-25)
 ------------------
 * improved PEM loading by using the cryptography library (#44)
