@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import logging
 
 import aiohttp
 from pyasn1.codec.der.decoder import decode as der_decode
@@ -18,6 +19,8 @@ from pyasn1_modules.rfc3161 import TimeStampReq, TimeStampResp, TSTInfo
 from pyasn1_modules.rfc3852 import SignedData as CMSSignedData
 
 from winsign.asn1 import ASN_DIGEST_ALGO_MAP, id_counterSignature, id_timestampSignature
+
+log = logging.getLogger(__name__)
 
 DEFAULT_TIMESTAMP_URL = "http://timestamp.digicert.com"
 DEFAULT_TIMEOUT = 30
@@ -71,27 +74,8 @@ def get_tst_info(token):
     return tst_info
 
 
-async def get_rfc3161_timestamp(
-    digest_algo, message, timestamp_url=None, timeout=DEFAULT_TIMEOUT
-):
-    """Retrieve an RFC3161 timestamp countersignature.
-
-    Args:
-        digest_algo (str): digest algorithm to use. e.g. 'sha1' or 'sha256'
-        message (str): the message to get a counter signature for. This is
-                       usally the encryptedDigest of our file's signerInfo section.
-        timestamp_url (str): what service to use to fetch the timestamp countersignature from.
-                             defaults to 'http://timestamp.digicert.com'.
-        timeout (float): total time in seconds to allow for the request.
-
-    Returns:
-        DER encoded timestamp token
-
-    Raises:
-        TimestampError: if the request fails or the response is not a valid
-                        timestamp for `message`.
-
-    """
+async def _request_rfc3161_timestamp(digest_algo, message, url, timeout):
+    """Request and validate an RFC3161 timestamp token from a single server."""
     asn_digest_algo = ASN_DIGEST_ALGO_MAP[digest_algo]
     digest = hashlib.new(digest_algo, message).digest()
     req = TimeStampReq()
@@ -100,8 +84,6 @@ async def get_rfc3161_timestamp(
     req["messageImprint"]["hashedMessage"] = digest
     req["certReq"] = True
     encoded_req = der_encode(req)
-
-    url = timestamp_url or DEFAULT_TIMESTAMP_URL
 
     try:
         async with aiohttp.request(
@@ -143,6 +125,49 @@ async def get_rfc3161_timestamp(
     return der_encode(ts["timeStampToken"])
 
 
+async def get_rfc3161_timestamp(
+    digest_algo, message, timestamp_url=None, timeout=DEFAULT_TIMEOUT
+):
+    """Retrieve an RFC3161 timestamp countersignature.
+
+    Args:
+        digest_algo (str): digest algorithm to use. e.g. 'sha1' or 'sha256'
+        message (str): the message to get a counter signature for. This is
+                       usally the encryptedDigest of our file's signerInfo section.
+        timestamp_url (str or list of str): what service(s) to use to fetch the
+                             timestamp countersignature from. If a list is given,
+                             the servers are tried in order until one succeeds.
+                             defaults to 'http://timestamp.digicert.com'.
+        timeout (float): time in seconds to allow for each request.
+
+    Returns:
+        DER encoded timestamp token
+
+    Raises:
+        TimestampError: if no server returned a valid timestamp for `message`.
+
+    """
+    if not timestamp_url:
+        urls = [DEFAULT_TIMESTAMP_URL]
+    elif isinstance(timestamp_url, str):
+        urls = [timestamp_url]
+    else:
+        urls = list(timestamp_url)
+
+    errors = []
+    for url in urls:
+        try:
+            return await _request_rfc3161_timestamp(digest_algo, message, url, timeout)
+        except TimestampError as e:
+            log.warning("Timestamp request failed: %s", e)
+            errors.append(e)
+    if len(errors) == 1:
+        raise errors[0]
+    raise TimestampError(
+        "All timestamp servers failed: " + "; ".join(str(e) for e in errors)
+    ) from errors[-1]
+
+
 async def get_old_timestamp(signature, timestamp_url=None):
     """Retrieve an old style timestamp countersignature.
 
@@ -182,8 +207,8 @@ async def add_rfc3161_timestamp(sig, digest_algo, timestamp_url=None):
     Arguments:
         sig (SignedData): signature to add timestamp
         digest_algo (str): digest algorithm to use ('sha1' or 'sha256')
-        timestamp_url (str): URL to fetch timestamp from. A default is used if
-                             None is set.
+        timestamp_url (str or list of str): URL(s) to fetch timestamp from,
+                             tried in order. A default is used if None is set.
 
     Returns:
         sig with the timestamp added

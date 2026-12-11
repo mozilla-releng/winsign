@@ -78,8 +78,10 @@ async def sign_file(
         crosscert (str): Extra certificates to attach to the signature
         timestamp_style (str): What kind of signed timestamp to include in the
                                signature. Can be None, 'old', or 'rfc3161'.
-        timestamp_url (str): URL for the timestamp server to use. Required if
-                             timestamp_style is set.
+        timestamp_url (str or list of str): URL for the timestamp server to
+                             use. With timestamp_style 'rfc3161' a list of
+                             URLs may be given; they are tried in order until
+                             one succeeds. A default is used if not set.
 
 
     Returns:

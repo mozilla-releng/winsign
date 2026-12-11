@@ -89,3 +89,39 @@ async def test_timeout(tsa):
     tsa.delay = 1
     with pytest.raises(TimestampError, match="Failed to contact"):
         await get_rfc3161_timestamp("sha256", MESSAGE, tsa.url, timeout=0.1)
+
+
+@pytest.mark.asyncio
+async def test_failover(tsa):
+    """The next server is tried when one fails."""
+    token = await get_rfc3161_timestamp(
+        "sha256", MESSAGE, ["http://127.0.0.1:1/", tsa.url]
+    )
+    assert token
+    assert len(tsa.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_failover_not_needed(tsa):
+    """Later servers aren't contacted if the first succeeds."""
+    await get_rfc3161_timestamp("sha256", MESSAGE, [tsa.url, "http://127.0.0.1:1/"])
+    assert len(tsa.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_failover_bad_response(tsa):
+    """An invalid response from one server also triggers failover."""
+    responses = [web.Response(status=500), None]
+    tsa.handler = lambda req: responses.pop(0) or make_response(req)
+    assert await get_rfc3161_timestamp("sha256", MESSAGE, [tsa.url, tsa.url])
+    assert len(tsa.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_all_servers_fail(tsa):
+    """If every server fails, the error mentions all of them."""
+    tsa.handler = lambda req: web.Response(status=503)
+    with pytest.raises(TimestampError, match="All timestamp servers failed") as exc:
+        await get_rfc3161_timestamp("sha256", MESSAGE, [tsa.url, "http://127.0.0.1:1/"])
+    assert "503" in str(exc.value)
+    assert "127.0.0.1:1" in str(exc.value)
