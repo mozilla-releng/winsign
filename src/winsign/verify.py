@@ -324,12 +324,22 @@ def verify_pefile_old_timestamp(f, pe):
             # Check if there are any timestamps in unauthenticatedAttributes
             for a in info["unauthenticatedAttributes"]:
                 if a["type"] == id_counterSignature:  # Old timestamps
-                    # Calculate the hash of our signature
-                    # These timestamps are always sha1
-                    signature_digest = hashlib.new(
-                        "sha1", info["encryptedDigest"].asOctets()
-                    ).digest()
                     counter_sig = der_decode(a["values"][0], SignerInfo())[0]
+                    # The request for an old style timestamp can't say which
+                    # digest to use. The timestamp server picks one, and the
+                    # counter signature says which.
+                    counter_sig_oid = counter_sig["digestAlgorithm"]["algorithm"]
+                    if counter_sig_oid not in DIGEST_NAME_BY_OID:
+                        passed = False
+                        messages.append(
+                            f"unsupported timestamp hash algorithm: {counter_sig_oid}"
+                        )
+                        continue
+                    # Calculate the hash of our signature
+                    signature_digest = hashlib.new(
+                        DIGEST_NAME_BY_OID[counter_sig_oid],
+                        info["encryptedDigest"].asOctets(),
+                    ).digest()
                     counter_sig_digest = der_decode(
                         get_attribute(
                             counter_sig["authenticatedAttributes"], id_messageDigest
